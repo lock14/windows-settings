@@ -171,6 +171,7 @@ $expectedGoPkgs = @('ansi', 'constants', 'envpath', 'fleet', 'hooks', 'keymap', 
 $missingGoPkgs = @($expectedGoPkgs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $RootDir "internal\$_") -PathType Container) })
 if ($goModRaw -match 'module github\.com/lock14/windows-settings' -and
     $goModRaw -notmatch '(?m)^require\b' -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir 'go.sum')) -and
     (Test-Path -LiteralPath (Join-Path $RootDir 'revive.toml') -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $RootDir 'cmd\ide\main.go') -PathType Leaf) -and
     $missingGoPkgs.Count -eq 0 -and
@@ -213,6 +214,24 @@ if ($goCmd) {
             Add-TestPass 'Go toolchain gate passed (gofmt -l clean, go vet, go test -race -shuffle=on -count=1)'
         } else {
             Add-TestFail 'Go toolchain gate' "unfmt='$unfmt', vet=$vetRc, test=$goTestRc"
+        }
+        if ($env:RUN_ONLINE_CHECKS -eq '1') {
+            $gvCmd = Get-Command govulncheck.exe, govulncheck -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($gvCmd) {
+                Push-Location -LiteralPath $RootDir
+                try {
+                    & $gvCmd.Source ./... *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        Add-TestPass 'Go govulncheck vulnerability scan passed'
+                    } else {
+                        Add-TestFail 'Go govulncheck vulnerability scan' "Exited with code $LASTEXITCODE"
+                    }
+                } finally {
+                    Pop-Location
+                }
+            } else {
+                Add-TestSkip -Name 'Go govulncheck vulnerability scan' -Tag 'govulncheck' -Reason 'govulncheck binary not found in PATH'
+            }
         }
     } finally {
         $env:Path = $prevPathForGo

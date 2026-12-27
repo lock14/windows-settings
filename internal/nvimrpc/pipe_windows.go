@@ -4,6 +4,7 @@ package nvimrpc
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"syscall"
 	"time"
@@ -105,13 +106,14 @@ func dialNamedPipe(pipePath string, deadline time.Time) (syscall.Handle, error) 
 		if rem <= 0 {
 			return syscall.InvalidHandle, errors.New("named pipe dial timed out")
 		}
-		waitMs := uint32(rem / time.Millisecond)
-		if waitMs < 1 {
-			waitMs = 1
+		ms := rem / time.Millisecond
+		if ms < 1 {
+			ms = 1
 		}
-		if waitMs > 250 {
-			waitMs = 250
+		if ms > 250 {
+			ms = 250
 		}
+		waitMs := uint32(ms)
 		ok, _, _ := procWaitNamedPipeW.Call(uintptr(unsafe.Pointer(ptr)), uintptr(waitMs))
 		if ok == 0 {
 			time.Sleep(10 * time.Millisecond)
@@ -136,7 +138,11 @@ func waitOverlapped(h, event syscall.Handle, ov *syscall.Overlapped, deadline ti
 			uintptr(h), uintptr(unsafe.Pointer(ov)), uintptr(unsafe.Pointer(&done)), 1)
 		return 0, errors.New("named pipe I/O timed out")
 	}
-	waitMs := uint32(rem / time.Millisecond)
+	ms := rem / time.Millisecond
+	if ms > math.MaxUint32 {
+		ms = math.MaxUint32
+	}
+	waitMs := uint32(ms)
 	res, _, _ := procWaitForSingleObject.Call(uintptr(event), uintptr(waitMs))
 	if uint32(res) != waitObject0 {
 		_, _, _ = procCancelIoEx.Call(uintptr(h), uintptr(unsafe.Pointer(ov)))

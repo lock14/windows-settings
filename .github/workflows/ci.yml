@@ -206,6 +206,7 @@ jobs:
         shell: pwsh
         env:
           STRICT_TESTS: "1"
+          ALLOWED_TEST_SKIPS: "pssa,cargo"
         run: |
           $null | pwsh -NoProfile -File ./tests/test_settings.ps1
 

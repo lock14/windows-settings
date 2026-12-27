@@ -159,6 +159,35 @@ if ((Test-Path -LiteralPath $wsBarCargo) -and (Test-Path -LiteralPath $wsBarLock
     } else {
         Add-TestFail 'plugin/ws-bar/ features' 'Expected respawn:ai, mark_session_pane_seen, current_session filter, and generated holiday emblems'
     }
+    if (-not (Get-Command Resolve-RustWasmToolchain -CommandType Function -ErrorAction SilentlyContinue)) {
+        . (Join-Path $RootDir 'setup\lib\Deploy.ps1')
+    }
+    $rustTc = Resolve-RustWasmToolchain
+    if ($null -ne $rustTc) {
+        $savedPathCargo = $env:Path
+        try {
+            $cargoBinDir = Split-Path -Parent $rustTc.Cargo
+            if ($rustTc.ExtraPath -and -not $env:Path.Contains($rustTc.ExtraPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $env:Path = "$($rustTc.ExtraPath);$env:Path"
+            }
+            if ($cargoBinDir -and -not $env:Path.Contains($cargoBinDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $env:Path = "$cargoBinDir;$env:Path"
+            }
+            $cargoTestArgs = [System.Collections.Generic.List[string]]::new()
+            if ($rustTc.Toolchain) { $cargoTestArgs.Add("+$($rustTc.Toolchain)") }
+            $cargoTestArgs.AddRange([string[]]@('test', '--manifest-path', $wsBarCargo, '--quiet'))
+            $cargoTestOut = (& $rustTc.Cargo @cargoTestArgs 2>&1) -join "`n"
+            if ($LASTEXITCODE -eq 0) {
+                Add-TestPass 'Rust WASM plugin/ws-bar unit tests passed (cargo test)'
+            } else {
+                Add-TestFail 'Rust WASM plugin/ws-bar unit tests' $cargoTestOut
+            }
+        } finally {
+            $env:Path = $savedPathCargo
+        }
+    } else {
+        Add-TestSkip -Name 'Rust WASM plugin/ws-bar unit tests' -Tag 'cargo' -Reason 'Rust toolchain not available'
+    }
 } else {
     Add-TestFail 'plugin/ws-bar/ files missing' 'Expected Cargo.toml, Cargo.lock, and src/{main,palette,roles,render}.rs'
 }
@@ -214,6 +243,62 @@ if ($LASTEXITCODE -eq 0) {
     Add-TestPass 'Invoke-KeybindLint.ps1 passed (cross-layer keybind, TUI label, cheatsheet, and doc parity)'
 } else {
     Add-TestFail 'Invoke-KeybindLint.ps1' $keybindLintOut
+}
+
+# 5b. CI and Security workflow governance (SHA pinning, timeouts, non-matrix CodeQL Actions SARIF key)
+$wfErrors = [System.Collections.Generic.List[string]]::new()
+$ciWfPath = Join-Path $RootDir '.github\workflows\ci.yml'
+$secWfPath = Join-Path $RootDir '.github\workflows\security.yml'
+foreach ($wfPair in @(
+    @{ Name = 'ci.yml';       Path = $ciWfPath },
+    @{ Name = 'security.yml'; Path = $secWfPath }
+)) {
+    $wfText = [System.IO.File]::ReadAllText($wfPair.Path)
+    foreach ($um in [regex]::Matches($wfText, '(?m)^\s*(?:-\s*)?uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([^\s#]+)')) {
+        $actRef = $um.Groups[2].Value
+        if ($actRef -cnotmatch '^[0-9a-f]{40}$') {
+            $wfErrors.Add("$($wfPair.Name): action $($um.Groups[1].Value)@$actRef is not pinned to a 40-char SHA")
+        }
+    }
+    $jobsPart = if ($wfText -match '(?ms)^jobs:\s*\n(.*)$') { $Matches[1] } else { '' }
+    foreach ($jm in [regex]::Matches($jobsPart, '(?m)^  ([a-z][a-z0-9-]*):')) {
+        $jobName = $jm.Groups[1].Value
+        $jobStart = $jm.Index
+        $nextJob = [regex]::Match($jobsPart.Substring($jobStart + $jm.Length), '(?m)^  [a-z][a-z0-9-]*:')
+        $jobBody = if ($nextJob.Success) { $jobsPart.Substring($jobStart, $jm.Length + $nextJob.Index) } else { $jobsPart.Substring($jobStart) }
+        if ($jobBody -notmatch '(?m)^    timeout-minutes:\s*\d+') {
+            $wfErrors.Add("$($wfPair.Name): job '$jobName' missing timeout-minutes")
+        }
+    }
+}
+$secWfText = [System.IO.File]::ReadAllText($secWfPath)
+if ($secWfText -match '(?ms)^  codeql:\n(?<body>.*?)^  codeql-go:\n') {
+    $codeqlBody = $Matches['body']
+    if ($codeqlBody -match '\b(strategy|matrix):' -or $codeqlBody -match '\bcategory:' -or $codeqlBody -notmatch 'languages:\s*actions' -or $codeqlBody -notmatch 'build-mode:\s*none') {
+        $wfErrors.Add('security.yml: codeql job must stay non-matrix with actions/build-mode:none and no category')
+    }
+} else {
+    $wfErrors.Add('security.yml: expected non-matrix codeql followed by codeql-go job')
+}
+if ($secWfText -notmatch '(?ms)^  codeql-go:.*?runs-on:\s*windows-latest.*?languages:\s*go.*?build-mode:\s*autobuild.*?category:\s*"/language:go"') {
+    $wfErrors.Add('security.yml: codeql-go job must run on windows-latest with go/autobuild and /language:go category')
+}
+if ($secWfText -notmatch '(?ms)^  govulncheck:.*?runs-on:\s*windows-latest') {
+    $wfErrors.Add('security.yml: govulncheck job must run on windows-latest')
+}
+if ($secWfText -notmatch 'sha256sum\s+-c') {
+    $wfErrors.Add('security.yml: Gitleaks download must verify SHA-256 checksum')
+}
+$ciWfText = [System.IO.File]::ReadAllText($ciWfPath)
+foreach ($reqCi in @('Invoke-DocLint.ps1', 'Invoke-KeybindLint.ps1', 'revive -set_exit_status', 'go test -race', 'STRICT_TESTS:\s*"1"', 'go\.sum')) {
+    if ($ciWfText -notmatch $reqCi) {
+        $wfErrors.Add("ci.yml: missing required CI check '$reqCi'")
+    }
+}
+if ($wfErrors.Count -eq 0) {
+    Add-TestPass 'CI and Security workflows valid (SHA-pinned, timeouts, non-matrix CodeQL Actions, Go CodeQL, govulncheck, Gitleaks SHA-256)'
+} else {
+    Add-TestFail 'CI and Security workflow governance' ($wfErrors -join '; ')
 }
 
 # 6. configuration.dsc.yaml & mise.toml
