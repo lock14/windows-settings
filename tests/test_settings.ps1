@@ -26,6 +26,7 @@ end {
     Write-Verbose "Running suites against repository root: $RootDir"
 
     $script:TestsPassed = 0
+    $script:TestsSkipped = 0
     $script:TestsFailed = 0
 
     function Add-TestPass([string]$Name) {
@@ -39,7 +40,29 @@ end {
         $script:TestsFailed++
     }
 
+    function Add-TestSkip([string]$Name, [string]$Tag = '', [string]$Reason = '') {
+        $isStrict = ($env:STRICT_TESTS -eq '1') -or ($env:CI -eq 'true')
+        if ($isStrict) {
+            $allowedTags = if ($env:ALLOWED_TEST_SKIPS) {
+                @($env:ALLOWED_TEST_SKIPS -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+            } else {
+                @()
+            }
+            $tagLow = $Tag.Trim().ToLowerInvariant()
+            $allowed = ($tagLow -ne '') -and (($allowedTags -contains $tagLow) -or ($allowedTags -contains 'all'))
+            if (-not $allowed) {
+                $hint = if ($Tag) { " (set ALLOWED_TEST_SKIPS=$Tag to permit)" } else { '' }
+                Add-TestFail $Name "Unexpected skip in CI/STRICT_TESTS mode: $Reason$hint"
+                return
+            }
+        }
+        $suffix = if ($Reason) { " ($Reason)" } else { '' }
+        Write-Host "  [SKIP] $Name$suffix" -ForegroundColor DarkYellow
+        $script:TestsSkipped++
+    }
+
     $env:WS_TEST_MODE = '1'
+    $env:WINDOWS_SETTINGS_PRESERVE_BUILD = '1'
 
     Write-Host '========================================' -ForegroundColor Cyan
     Write-Host 'Running windows-settings Test Suite     ' -ForegroundColor Cyan
@@ -47,7 +70,7 @@ end {
 
     $suiteSpecs = @(
         @{ File = '01-Syntax.ps1';              Tags = @('1', 'syntax') },
-        @{ File = '02-AssetsAndGovernance.ps1'; Tags = @('2', 'assets', 'doclint', 'docs', 'theme') },
+        @{ File = '02-AssetsAndGovernance.ps1'; Tags = @('2', 'assets', 'doclint', 'docs', 'theme', 'keybind', 'keybinds') },
         @{ File = '03-ModuleAndNeovim.ps1';     Tags = @('3', 'module', 'nvim', 'vim', 'env') },
         @{ File = '04-CliThemeAndIde.ps1';      Tags = @('4', 'bin', 'cli', 'theme', 'ide') },
         @{ File = '05-GitGuards.ps1';           Tags = @('5', 'git') },
@@ -77,7 +100,7 @@ end {
     }
 
     Write-Host "`n========================================" -ForegroundColor Cyan
-    Write-Host ("Test Summary: {0} Passed, {1} Failed" -f $script:TestsPassed, $script:TestsFailed) -ForegroundColor $(if ($script:TestsFailed -eq 0) { 'Green' } else { 'Red' })
+    Write-Host ("Test Summary: {0} Passed, {1} Skipped, {2} Failed" -f $script:TestsPassed, $script:TestsSkipped, $script:TestsFailed) -ForegroundColor $(if ($script:TestsFailed -eq 0) { 'Green' } else { 'Red' })
     Write-Host '========================================' -ForegroundColor Cyan
 
     if ($script:TestsFailed -gt 0) {

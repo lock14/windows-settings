@@ -235,6 +235,27 @@ if ($doBin) {
     $binDir = Join-Path $RepoRoot 'bin'
     Write-SetupStage -Stage 'Bin' -Message "Removing $binDir from User PATH..."
     Remove-UserPathEntry -Directory $binDir -DryRun:$DryRun
+
+    if ($env:WINDOWS_SETTINGS_PRESERVE_BUILD -ne '1') {
+        $buildDir = Join-Path $RepoRoot '.build'
+        foreach ($buildArtifact in @(
+            (Join-Path $buildDir 'ide.exe'),
+            (Join-Path $buildDir '.ide.mode')
+        )) {
+            if (Test-Path -LiteralPath $buildArtifact -PathType Leaf) {
+                if ($DryRun) {
+                    Write-SetupDryRun "Would remove $buildArtifact"
+                } else {
+                    Remove-Item -Force -LiteralPath $buildArtifact -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        if ((Test-Path -LiteralPath $buildDir -PathType Container) -and -not $DryRun) {
+            if (@(Get-ChildItem -LiteralPath $buildDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                Remove-Item -Force -LiteralPath $buildDir -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }
 
 Write-SetupFooter -SuccessMessage 'Uninstall workflow completed successfully!' `

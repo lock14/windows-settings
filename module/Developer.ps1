@@ -64,10 +64,7 @@ if ($hasNvimFast) {
     Set-Alias -Name vi -Value vim -ErrorAction SilentlyContinue
 }
 
-function Import-WsIdeRpcModule {
-    if ($null -ne ${function:ConvertFrom-EditorCliArgList}) {
-        return $true
-    }
+function Resolve-WsIdeExecutable {
     $ideScript = Resolve-WsBinScript 'ide'
     $candidateRoots = [System.Collections.Generic.List[string]]::new()
     if ($ideScript) {
@@ -78,23 +75,19 @@ function Import-WsIdeRpcModule {
 
     foreach ($root in $candidateRoots) {
         if (-not $root) { continue }
-        $ideLibDir = Join-Path (Join-Path $root 'libexec') 'ide'
-        $corePath = Join-Path $ideLibDir 'Core.ps1'
-        $rpcPath = Join-Path $ideLibDir 'Rpc.ps1'
-        if ([System.IO.File]::Exists($corePath) -and [System.IO.File]::Exists($rpcPath)) {
-            . $corePath
-            . $rpcPath
-            return ($null -ne ${function:ConvertFrom-EditorCliArgList})
+        $exe = Join-Path (Join-Path $root '.build') 'ide.exe'
+        if ([System.IO.File]::Exists($exe)) {
+            return $exe
         }
     }
-    return $false
+    if ($ideScript) {
+        return $ideScript
+    }
+    return ''
 }
 
 function Test-WsNamedPipeLive([string]$PipePath) {
     if (-not $PipePath) { return $false }
-    if ($null -ne ${function:Test-IdePipeLive}) {
-        return (Test-IdePipeLive $PipePath)
-    }
     if ($PipePath -match '^\\\\\.\\pipe\\(.+)$') {
         $pipeLeaf = $Matches[1]
         try {
@@ -116,27 +109,11 @@ function Test-WsNamedPipeLive([string]$PipePath) {
 function v {
     $nvimApp = Get-Command nvim.exe, nvim -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -ne $nvimApp -and $args.Count -ge 1 -and ($env:NVIM_IDE_SOCKET -or $env:IDE_SESSION -or $env:ZELLIJ_SESSION_NAME)) {
-        if (Import-WsIdeRpcModule) {
-            $parsed = ConvertFrom-EditorCliArgList -RawArgs $args -BaseCwd (Get-Location).ProviderPath
-            if ($parsed.CanRouteRpc) {
-                $sent = Send-IdeEditorBatch `
-                    -FileTargets $parsed.FileTargets `
-                    -GlobalLine $parsed.GlobalLine `
-                    -ExCmds $parsed.ExCmds `
-                    -FocusEditor $true `
-                    -BaseCwd $parsed.BaseCwd `
-                    -NvimExecutable $nvimApp.Source
-                if ($sent) {
-                    return
-                }
-            }
-        } elseif ($args.Count -eq 1 -and -not ("$($args[0])").StartsWith('-')) {
-            $ideScript = Resolve-WsBinScript 'ide'
-            if ($ideScript) {
-                & $ideScript open $args[0] 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                    return
-                }
+        $ideExe = Resolve-WsIdeExecutable
+        if ($ideExe) {
+            & $ideExe _internal open-batch --cwd (Get-Location).ProviderPath -- @args 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                return
             }
         }
     }
@@ -178,11 +155,15 @@ function v {
 
 # Hybrid Zellij + Neovim RPC IDE Workspace Shortcuts
 function ide {
-    $ideScript = Resolve-WsBinScript 'ide'
-    if ($ideScript) {
-        & $ideScript @args
+    $ideExe = Resolve-WsIdeExecutable
+    if ($ideExe) {
+        if ($MyInvocation.ExpectingInput) {
+            $input | & $ideExe @args
+        } else {
+            & $ideExe @args
+        }
     } else {
-        Write-Error 'Error: bin/ide.ps1 was not found.'
+        Write-Error 'Error: .build/ide.exe and bin/ide.ps1 were not found.'
     }
 }
 

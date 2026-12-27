@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
+$script:UpdateRepoRoot = $RepoRoot
 $SetupLibDir = Join-Path (Join-Path $RepoRoot 'setup') 'lib'
 $SetupModulesDir = Join-Path (Join-Path $RepoRoot 'setup') 'modules'
 
@@ -46,6 +47,7 @@ if (Test-Path -LiteralPath (Join-Path $SetupLibDir 'Env.ps1') -PathType Leaf) {
 if (Test-Path -LiteralPath (Join-Path $SetupModulesDir '50-Nvim.ps1') -PathType Leaf) {
     . (Join-Path $SetupModulesDir '50-Nvim.ps1') -FunctionsOnly
 }
+$RepoRoot = $script:UpdateRepoRoot
 
 $validSkipTargets = @('winget', 'mise', 'modules', 'nvim', 'cleanup')
 $withAll = $false
@@ -211,19 +213,66 @@ if ($withAll -and -not $systemOnly) {
 
     if (-not $skipSet.Contains('mise') -and ((Get-Command mise -ErrorAction SilentlyContinue) -or $isUpdateDryRun)) {
         $doPrune = (-not $skipSet.Contains('cleanup'))
-        $misePreview = if ($doPrune) {
-            'mise plugins update && mise upgrade && mise prune -y && Sync-MisePathsCache'
-        } else {
-            'mise plugins update && mise upgrade && Sync-MisePathsCache'
-        }
-        Invoke-UpdateStep -Title 'Mise Toolchain and CLI Upgrades' -PreviewText $misePreview -Action {
-            & mise plugins update
-            & mise upgrade
-            if ($doPrune) {
-                & mise prune -y
+        $repoLockPath = Join-Path $script:UpdateRepoRoot 'mise.lock'
+        $globalLockPath = Join-Path (Join-Path (Join-Path $userHome '.config') 'mise') 'mise.lock'
+        $skipMiseUpgrade = $false
+        if ($env:WINDOWS_SETTINGS_UPDATE_LOCK -ne '1' -and
+            [System.IO.File]::Exists($globalLockPath) -and
+            [System.IO.File]::Exists($repoLockPath)) {
+            $lockItem = Get-Item -LiteralPath $globalLockPath -Force -ErrorAction SilentlyContinue
+            if ($lockItem -and $lockItem.LinkTarget) {
+                $linkBase = Split-Path -Parent $globalLockPath
+                $resolvedLock = if ([System.IO.Path]::IsPathRooted($lockItem.LinkTarget)) {
+                    [System.IO.Path]::GetFullPath($lockItem.LinkTarget)
+                } else {
+                    [System.IO.Path]::GetFullPath((Join-Path $linkBase $lockItem.LinkTarget))
+                }
+                $repoFull = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
+                if ($resolvedLock.StartsWith($repoFull + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $skipMiseUpgrade = $true
+                }
             }
-            if ($null -ne ${function:Sync-MisePathsCache}) {
-                Sync-MisePathsCache
+            if (-not $skipMiseUpgrade) {
+                $globalBytes = [System.IO.File]::ReadAllBytes($globalLockPath)
+                $repoBytes = [System.IO.File]::ReadAllBytes($repoLockPath)
+                if ($globalBytes.Length -eq $repoBytes.Length) {
+                    $sameBytes = $true
+                    for ($bi = 0; $bi -lt $globalBytes.Length; $bi++) {
+                        if ($globalBytes[$bi] -ne $repoBytes[$bi]) {
+                            $sameBytes = $false
+                            break
+                        }
+                    }
+                    if ($sameBytes) {
+                        $skipMiseUpgrade = $true
+                    }
+                }
+            }
+        }
+        if ($skipMiseUpgrade) {
+            Write-Warning "Skipping 'mise upgrade' because $globalLockPath tracks $repoLockPath (set WINDOWS_SETTINGS_UPDATE_LOCK=1 to upgrade and update the lockfile)."
+            $misePreview = 'mise plugins update && Sync-MisePathsCache (skipping mise upgrade for tracked mise.lock)'
+            Invoke-UpdateStep -Title 'Mise Toolchain and CLI Upgrades' -PreviewText $misePreview -Action {
+                & mise plugins update
+                if ($null -ne ${function:Sync-MisePathsCache}) {
+                    Sync-MisePathsCache
+                }
+            }
+        } else {
+            $misePreview = if ($doPrune) {
+                'mise plugins update && mise upgrade && mise prune -y && Sync-MisePathsCache'
+            } else {
+                'mise plugins update && mise upgrade && Sync-MisePathsCache'
+            }
+            Invoke-UpdateStep -Title 'Mise Toolchain and CLI Upgrades' -PreviewText $misePreview -Action {
+                & mise plugins update
+                & mise upgrade
+                if ($doPrune) {
+                    & mise prune -y
+                }
+                if ($null -ne ${function:Sync-MisePathsCache}) {
+                    Sync-MisePathsCache
+                }
             }
         }
     }
@@ -274,6 +323,15 @@ if ($withAll -and -not $systemOnly) {
             -PreviewText 'Sync-ZellijBarPlugin' `
             -Action {
                 [void](Sync-ZellijBarPlugin -RepoRoot $RepoRoot)
+            }
+    }
+
+    $goBinsScript = Join-Path $SetupModulesDir '45-GoBins.ps1'
+    if (Test-Path -LiteralPath $goBinsScript -PathType Leaf) {
+        Invoke-UpdateStep -Title 'Native Go IDE CLI (.build/ide.exe)' `
+            -PreviewText '45-GoBins.ps1 -RepoRoot <repo>' `
+            -Action {
+                & $goBinsScript -RepoRoot $RepoRoot
             }
     }
 

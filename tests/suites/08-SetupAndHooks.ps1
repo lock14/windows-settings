@@ -17,6 +17,7 @@ try {
         'setup\modules\20-Bin.ps1',
         'setup\modules\30-Fonts.ps1',
         'setup\modules\40-Mise.ps1',
+        'setup\modules\45-GoBins.ps1',
         'setup\modules\50-Nvim.ps1',
         'setup\modules\60-Shell.ps1',
         'setup\modules\70-Terminal.ps1',
@@ -25,7 +26,7 @@ try {
     )
     $missingSetup = @($expectedSetupFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $RootDir $_) -PathType Leaf) })
     if ($missingSetup.Count -eq 0) {
-        Add-TestPass 'Modular setup/lib/ (3 files) and setup/modules/ (10 stages: 00 through 99) present'
+        Add-TestPass 'Modular setup/lib/ (3 files) and setup/modules/ (11 stages: 00 through 99) present'
     } else {
         Add-TestFail 'Modular setup/ structure' "Missing: $($missingSetup -join ', ')"
     }
@@ -78,40 +79,51 @@ try {
         Add-TestFail 'Deploy-ZellijConfig bar switching' 'Fallback or WASM bar rewrite failed'
     }
 
-    # 4. 75-AiHooks.ps1 3-Agent Reconciliation, Idempotency & Clean Removal
+    # 4. 75-AiHooks.ps1 3-Agent Reconciliation, alt+g Keybindings, Multi-line TOML, Idempotency & Clean Removal
     $aiHooksScript = Join-Path $RootDir 'setup\modules\75-AiHooks.ps1'
     $mockAgy = Join-Path $sandboxDir 'hooks.json'
+    $mockAgyKb = Join-Path $sandboxDir 'agy-keybindings.json'
     $mockClaude = Join-Path $sandboxDir 'claude-settings.json'
+    $mockClaudeKb = Join-Path $sandboxDir 'claude-keybindings.json'
     $mockCodex = Join-Path $sandboxDir 'codex-config.toml'
 
     [System.IO.File]::WriteAllText($mockAgy, '{"windows-settings-ide":{"Stop":[{"type":"command","command":"old"}]},"custom-hook":{"Stop":[]}}', [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($mockAgyKb, '{"custom.action":["ctrl+k"]}', [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText($mockClaude, '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo user-stop"},{"type":"command","command":"ide.cmd --agent-state done"}]}]}}', [System.Text.UTF8Encoding]::new($false))
-    [System.IO.File]::WriteAllText($mockCodex, "[model]`nname = `"o3`"`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($mockCodex, "notify = [`n  `"pwsh.exe`",`n  `"ide.ps1`",`n  `"state`",`n  `"done`"`n]`n[model]`nname = `"o3`"`n", [System.Text.UTF8Encoding]::new($false))
 
-    & $aiHooksScript -RepoRoot $RootDir -AgyHooksPath $mockAgy -ClaudeSettingsPath $mockClaude -CodexConfigPath $mockCodex *>$null
+    & $aiHooksScript -RepoRoot $RootDir -AgyHooksPath $mockAgy -AgyKeybindingsPath $mockAgyKb -ClaudeSettingsPath $mockClaude -ClaudeKeybindingsPath $mockClaudeKb -CodexConfigPath $mockCodex *>$null
     $agyAfter = [System.IO.File]::ReadAllText($mockAgy)
+    $agyKbAfter = [System.IO.File]::ReadAllText($mockAgyKb)
     $claudeAfter = [System.IO.File]::ReadAllText($mockClaude)
+    $claudeKbAfter = [System.IO.File]::ReadAllText($mockClaudeKb)
     $codexAfter = [System.IO.File]::ReadAllText($mockCodex)
     $hookBaks1 = @(Get-ChildItem -LiteralPath $sandboxDir -Filter '*.bak_*').Count
 
-    & $aiHooksScript -RepoRoot $RootDir -AgyHooksPath $mockAgy -ClaudeSettingsPath $mockClaude -CodexConfigPath $mockCodex *>$null
+    & $aiHooksScript -RepoRoot $RootDir -AgyHooksPath $mockAgy -AgyKeybindingsPath $mockAgyKb -ClaudeSettingsPath $mockClaude -ClaudeKeybindingsPath $mockClaudeKb -CodexConfigPath $mockCodex *>$null
     $hookBaks2 = @(Get-ChildItem -LiteralPath $sandboxDir -Filter '*.bak_*').Count
 
-    & $aiHooksScript -RepoRoot $RootDir -AgyHooksPath $mockAgy -ClaudeSettingsPath $mockClaude -CodexConfigPath $mockCodex -Remove *>$null
+    & $aiHooksScript -RepoRoot $RootDir -AgyHooksPath $mockAgy -AgyKeybindingsPath $mockAgyKb -ClaudeSettingsPath $mockClaude -ClaudeKeybindingsPath $mockClaudeKb -CodexConfigPath $mockCodex -Remove *>$null
     $agyRemoved = [System.IO.File]::ReadAllText($mockAgy)
+    $agyKbRemoved = [System.IO.File]::ReadAllText($mockAgyKb)
     $claudeRemoved = [System.IO.File]::ReadAllText($mockClaude)
+    $claudeKbExistsRemoved = [System.IO.File]::Exists($mockClaudeKb)
     $codexRemoved = [System.IO.File]::ReadAllText($mockCodex)
 
     if ($agyAfter -match '"ide-state"' -and $agyAfter -notmatch '"windows-settings-ide"' -and $agyAfter -match '"ask_question"' -and $agyAfter -match '"custom-hook"' -and
+        $agyKbAfter -match '"subagent\.jump_to_waiting"' -and $agyKbAfter -match '"alt\+g"' -and $agyKbAfter -match '"custom\.action"' -and
         $claudeAfter -match 'cmd\.exe /d /c ide\.cmd state approval' -and $claudeAfter -match 'echo user-stop' -and $claudeAfter -notmatch '--agent-state' -and
+        $claudeKbAfter -match '"chat:thinkingToggle"' -and $claudeKbAfter -match '"meta\+t":\s*null' -and
         $codexAfter -match '(?m)^notify\s*=\s*\[.*ide\.ps1",\s*"state",\s*"done"\]' -and
         $hookBaks1 -eq $hookBaks2 -and
         $agyRemoved -notmatch '"ide-state"' -and $agyRemoved -match '"custom-hook"' -and
+        $agyKbRemoved -notmatch 'subagent\.jump_to_waiting' -and $agyKbRemoved -match '"custom\.action"' -and
         $claudeRemoved -match 'echo user-stop' -and $claudeRemoved -notmatch 'ide\.cmd state' -and
+        -not $claudeKbExistsRemoved -and
         $codexRemoved -notmatch 'notify\s*=' -and $codexRemoved -match '\[model\]') {
-        Add-TestPass '75-AiHooks.ps1 idempotently reconciles and cleanly removes Antigravity (5 events), Claude Code, and Codex hooks'
+        Add-TestPass '75-AiHooks.ps1 idempotently reconciles and cleanly removes 3-agent hooks, alt+g keybindings, and multi-line Codex TOML'
     } else {
-        Add-TestFail '75-AiHooks.ps1 reconciliation' 'Unexpected hook merge, idempotency, or -Remove output'
+        Add-TestFail '75-AiHooks.ps1 reconciliation' "Unexpected hook merge, idempotency, or -Remove output (claudeKbExists=$claudeKbExistsRemoved)"
     }
 
     # 5. Consolidated setup.ps1 & bootstrap.ps1 -DryRun matrix + invalid flag rejection

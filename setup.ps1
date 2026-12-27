@@ -389,6 +389,12 @@ if (-not $isSystemOnly) {
     }
     Add-SessionPathEntry -Directory (Join-Path $env:ELAN_HOME 'bin') -Prepend
 
+    if (-not $skipStages.Contains('bin')) {
+        & (Join-Path $SetupModulesDir '45-GoBins.ps1') -RepoRoot $RootDir -DryRun:$dryRun
+    } else {
+        Write-SetupSkip -Stage '45-GoBins' -Message 'Skipping native Go IDE CLI build.'
+    }
+
     & (Join-Path $SetupModulesDir '50-Nvim.ps1') `
         -RepoRoot $RootDir `
         -SkipNvim:($skipStages.Contains('nvim')) `

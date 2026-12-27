@@ -33,7 +33,16 @@ function Write-TextIfChanged([string]$Path, [string]$Content) {
     if ($parent -and -not [System.IO.Directory]::Exists($parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
-    [System.IO.File]::WriteAllBytes($Path, $expectedBytes)
+    $tmpPath = "$Path.tmp.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    try {
+        [System.IO.File]::WriteAllBytes($tmpPath, $expectedBytes)
+        [System.IO.File]::Move($tmpPath, $Path, $true)
+    } catch {
+        if ([System.IO.File]::Exists($tmpPath)) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
     return $true
 }
 
@@ -398,7 +407,24 @@ function Sync-BatThemeCollection([System.Collections.IDictionary]$Theme, [string
     if ($needBatRebuild) {
         $batCmd = Get-Command bat.exe, bat -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($batCmd) {
-            try { & $batCmd.Source cache --build *> $null } catch { Write-Verbose 'bat cache rebuild skipped' }
+            try {
+                $psiBat = [System.Diagnostics.ProcessStartInfo]::new()
+                $psiBat.FileName = $batCmd.Source
+                $psiBat.ArgumentList.Add('cache')
+                $psiBat.ArgumentList.Add('--build')
+                $psiBat.RedirectStandardOutput = $true
+                $psiBat.RedirectStandardError = $true
+                $psiBat.UseShellExecute = $false
+                $psiBat.CreateNoWindow = $true
+                $batProc = [System.Diagnostics.Process]::Start($psiBat)
+                if ($batProc) {
+                    if (-not $batProc.WaitForExit(10000)) {
+                        try { $batProc.Kill($true) } catch { Write-Verbose 'Kill timed-out bat cache build skipped' }
+                    }
+                }
+            } catch {
+                Write-Verbose 'bat cache rebuild skipped'
+            }
         }
     }
 }

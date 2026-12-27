@@ -86,7 +86,7 @@ function gpush   { git push -u origin HEAD @args }
 function gpushf  {
     $branch = (git rev-parse --abbrev-ref HEAD 2>$null)
     if ($branch -and $branch.Trim() -ne 'HEAD') {
-        git push --force-with-lease -u origin "$($branch.Trim())" @args
+        git push --force-with-lease -u origin -- "refs/heads/$($branch.Trim())" @args
     } else {
         git push --force-with-lease origin HEAD @args
     }
@@ -112,7 +112,7 @@ function gprune {
     $mergedBranches = git branch --merged $targetBranch --format="%(refname:short)" |
         Where-Object { $_ -and $_ -notmatch '^(main|master|trunk|develop)$' -and $_ -ne $targetBranch }
     if ($mergedBranches) {
-        $mergedBranches | ForEach-Object { git branch -d $_ }
+        $mergedBranches | ForEach-Object { git branch -d -- $_ }
     }
 }
 
@@ -148,7 +148,7 @@ function gpurge {
     }
 
     if ($branches.Count -gt 0) {
-        $branches | ForEach-Object { git branch -D $_ }
+        $branches | ForEach-Object { git branch -D -- $_ }
     }
 }
 
@@ -167,7 +167,11 @@ function guser-branch {
     }
 
     $cleanBranch = $branch -replace "^($([regex]::Escape($user))/)+", ''
-    git branch -m "$user/$cleanBranch"
+    if (-not $cleanBranch -or $cleanBranch.StartsWith('-')) {
+        Write-Error "Error: refusing to rename branch to invalid target '$user/$cleanBranch'."
+        return
+    }
+    git branch -m -- "$user/$cleanBranch"
 }
 
 function fix-abcxyz-branch-name {
@@ -188,8 +192,12 @@ function gsync {
     if (-not $targetBranch) { return }
 
     if ($currentBranch -eq $targetBranch) {
-        git pull --rebase origin $targetBranch
+        git pull --rebase origin -- "refs/heads/$targetBranch"
     } else {
-        git checkout $targetBranch && git pull --rebase origin $targetBranch && git checkout $currentBranch && git rebase $targetBranch
+        if ($targetBranch.StartsWith('-') -or $currentBranch.StartsWith('-')) {
+            Write-Error 'Error: refusing to checkout branch name starting with a dash.'
+            return
+        }
+        git checkout $targetBranch && git pull --rebase origin -- "refs/heads/$targetBranch" && git checkout $currentBranch && git rebase $targetBranch
     }
 }

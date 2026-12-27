@@ -27,6 +27,7 @@ $RECYCLE.BIN/
 .env.local
 .mise.local.toml
 
-# Compiled Rust and WASM build artifacts
+# Compiled Go, Rust, and WASM build artifacts
+.build/
 plugin/ws-bar/target/
 *.wasm

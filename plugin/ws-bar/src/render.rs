@@ -535,7 +535,7 @@ fn build_right(ctx: &RenderContext<'_>, level: DetailLevel) -> Vec<Span> {
                 ClickTarget::SessionManager,
             ));
             spans.push(Span::clickable(
-                " (Alt+s) ",
+                " (Alt+w) ",
                 p.base0,
                 ClickTarget::SessionManager,
             ));
@@ -573,7 +573,7 @@ fn build_right(ctx: &RenderContext<'_>, level: DetailLevel) -> Vec<Span> {
     if level == DetailLevel::Full && ctx.cols >= 140 {
         spans.push(Span::plain("\u{E0B3} ", p.base00));
         spans.push(Span::clickable(
-            "\u{F035B} Monitor (Alt+m) ",
+            "\u{F035B} Monitor (Alt+M) ",
             p.base0,
             ClickTarget::Monitor,
         ));
@@ -883,8 +883,8 @@ mod tests {
         assert!(plain.contains("Shell (Alt+t)"));
         assert!(plain.contains("ZOOM (Alt+z)"));
         assert!(plain.contains("other-repo"));
-        assert!(plain.contains("1 active (Alt+s)"));
-        assert!(plain.contains("Monitor (Alt+m)"));
+        assert!(plain.contains("1 active (Alt+w)"));
+        assert!(plain.contains("Monitor (Alt+M)"));
         assert!(plain.contains("Help (Alt+?)"));
 
         let targets: Vec<ClickTarget> = bar.regions.iter().map(|r| r.target).collect();

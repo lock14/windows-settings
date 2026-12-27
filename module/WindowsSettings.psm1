@@ -486,6 +486,10 @@ function Find-GitHeadFast([string]$StartDir) {
         }
         if ([System.IO.File]::Exists($dotGit)) {
             try {
+                $dotGitInfo = [System.IO.FileInfo]::new($dotGit)
+                if ($dotGitInfo.Length -le 0 -or $dotGitInfo.Length -gt 65536 -or ($dotGitInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                    return $null
+                }
                 $firstLine = [System.IO.File]::ReadAllText($dotGit).Trim()
                 if ($firstLine -match '^gitdir:\s*(.+)$') {
                     $gitDir = $Matches[1].Trim()
@@ -494,7 +498,10 @@ function Find-GitHeadFast([string]$StartDir) {
                     }
                     $headFile = Join-Path $gitDir 'HEAD'
                     if ([System.IO.File]::Exists($headFile)) {
-                        return @{ Root = $cur; HeadFile = $headFile }
+                        $headInfo = [System.IO.FileInfo]::new($headFile)
+                        if ($headInfo.Length -gt 0 -and $headInfo.Length -le 65536 -and -not ($headInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                            return @{ Root = $cur; HeadFile = $headFile }
+                        }
                     }
                 }
             } catch {
@@ -555,10 +562,16 @@ function Sync-PromptDynamicState {
 
         $needsRefresh = $true
         if ([System.IO.File]::Exists($stateFile)) {
-            $lines = [System.IO.File]::ReadAllLines($stateFile)
-            if ($lines.Count -ge 2 -and $lines[0] -and $lines[1]) {
-                $env:_WS_GIT_PR_LABEL = $lines[0].Trim()
-                $env:_WS_GIT_PR_URL = $lines[1].Trim()
+            $stateInfo = [System.IO.FileInfo]::new($stateFile)
+            if ($stateInfo.Length -gt 0 -and $stateInfo.Length -le 65536 -and -not ($stateInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                $lines = [System.IO.File]::ReadAllLines($stateFile)
+                if ($lines.Count -ge 2 -and $lines[0] -and $lines[1]) {
+                    $candUrl = $lines[1].Trim()
+                    if ($candUrl -match '^https?://[^\s\x00-\x1F\x7F]+$') {
+                        $env:_WS_GIT_PR_LABEL = $lines[0].Trim()
+                        $env:_WS_GIT_PR_URL = $candUrl
+                    }
+                }
             }
             $ageSec = ([DateTime]::UtcNow - [System.IO.File]::GetLastWriteTimeUtc($stateFile)).TotalSeconds
             if ($ageSec -lt 60) { $needsRefresh = $false }

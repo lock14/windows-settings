@@ -129,7 +129,7 @@ Register-ArgumentCompleter -Native -CommandName ide, ide2, ide3, quit, qide, ide
 
     $ideSubcommands = @(
         'list', 'switch', 'new', 'dir', 'agent', 'next', 'cd', 'refresh',
-        'quit', 'open', 'send', 'state', 'ack', 'pr', 'keys', 'monitor'
+        'quit', 'open', 'send', 'state', 'ack', 'pr', 'keys', 'monitor', 'vcs'
     )
     $rootOpts = @(
         '--2pane', '--3pane', '--agent', '--ai', '-d', '--detach', '--desktop',
@@ -355,6 +355,13 @@ Register-ArgumentCompleter -Native -CommandName ide, ide2, ide3, quit, qide, ide
                 if (-not $hasListFmt -and $posArgs.Count -eq 0) {
                     return $listOpts | Where-Object { $_ -like "$wordToComplete*" } |
                         ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterName', $_) }
+                }
+                return
+            }
+            'vcs' {
+                if ($posArgs.Count -eq 0) {
+                    return @('summary', 'pr-url', 'pr-badge', 'stale') | Where-Object { $_ -like "$wordToComplete*" } |
+                        ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }
                 }
                 return
             }

@@ -4,7 +4,7 @@
 Write-Host "`n[7/8] Testing Path Invariants, Line Endings & Dual Execution Wrappers..." -ForegroundColor Yellow
 
 $allRepoFiles = @(Get-ChildItem -Path $RootDir -Recurse -File |
-    Where-Object { $_.FullName -notmatch '[\\/](\.git|tests[\\/]temp|plugin[\\/]ws-bar[\\/]target)[\\/]' })
+    Where-Object { $_.FullName -notmatch '[\\/](\.git|\.build|tests[\\/]temp|plugin[\\/]ws-bar[\\/]target)[\\/]' })
 
 # 1. Personal-path scan across ALL tracked/untracked repo files (including AGENTS.md!)
 $hardcodedFound = $false
@@ -21,7 +21,7 @@ if (-not $hardcodedFound) {
 
 # 2. Byte-level CRLF / LF line-ending discipline
 $crlfExts = @('.ps1', '.psm1', '.psd1', '.cmd', '.bat', '.doskey')
-$lfExts   = @('.md', '.json', '.kdl', '.yml', '.yaml', '.toml', '.lock', '.rs', '.lua', '.scm', '.theme', '.tmTheme', '.sublime-syntax', '.gitconfig', '.conf', '.txt')
+$lfExts   = @('.md', '.json', '.kdl', '.yml', '.yaml', '.toml', '.lock', '.go', '.rs', '.lua', '.scm', '.theme', '.tmTheme', '.sublime-syntax', '.gitconfig', '.conf', '.txt')
 $eolViolation = $false
 foreach ($f in $allRepoFiles) {
     $rawBytes = [System.IO.File]::ReadAllBytes($f.FullName)
@@ -32,7 +32,7 @@ foreach ($f in $allRepoFiles) {
             Add-TestFail "Line-ending check (expected CRLF): $($f.FullName)" 'Contains bare LF line endings'
             $eolViolation = $true
         }
-    } elseif ($lfExts -contains $f.Extension -or $f.Name -eq 'LICENSE') {
+    } elseif ($lfExts -contains $f.Extension -or $f.Name -eq 'LICENSE' -or $f.Name -eq 'go.mod') {
         if ($rawStr.Contains("`r`n")) {
             Add-TestFail "Line-ending check (expected LF): $($f.FullName)" 'Contains CRLF line endings'
             $eolViolation = $true
@@ -40,7 +40,7 @@ foreach ($f in $allRepoFiles) {
     }
 }
 if (-not $eolViolation) {
-    Add-TestPass 'Line-ending invariants valid across all repo files (CRLF scripts/batch, LF configs/docs/Rust/Lua)'
+    Add-TestPass 'Line-ending invariants valid across all repo files (CRLF scripts/batch, LF configs/docs/Go/Rust/Lua)'
 }
 
 # 3. Module startup hygiene & pure bin/ boundary

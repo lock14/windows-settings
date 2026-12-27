@@ -439,17 +439,21 @@ function Sync-ManagedRepoAsset([string]$RepoDir, [bool]$CheckOnly = $false, [boo
         }
     }
 
-    # 5d. README.md & docs/color-architecture.md bounded blocks (LF)
-    $readmePath = Join-Path $RepoDir 'README.md'
-    if ([System.IO.File]::Exists($readmePath)) {
-        $readmeLf = [System.IO.File]::ReadAllText($readmePath, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
-        if ($readmeLf.Contains('<!-- BEGIN GENERATED THEME CATALOG -->')) {
-            $readmeUpdatedLf = ConvertTo-UpdatedBoundedBlock `
-                -TextLf $readmeLf `
-                -BeginMarker '<!-- BEGIN GENERATED THEME CATALOG -->' `
-                -EndMarker '<!-- END GENERATED THEME CATALOG -->' `
-                -BodyLf (Build-ReadmeThemeCatalogBlock -ClassicSlugs $classicSlugs -HolidaySlugs $holidaySlugs)
-            & $syncFileContent $readmePath $readmeUpdatedLf
+    # 5d. docs/customization.md, README.md (if present), & docs/color-architecture.md bounded blocks (LF)
+    foreach ($catalogDoc in @(
+        (Join-Path (Join-Path $RepoDir 'docs') 'customization.md'),
+        (Join-Path $RepoDir 'README.md')
+    )) {
+        if ([System.IO.File]::Exists($catalogDoc)) {
+            $docLf = [System.IO.File]::ReadAllText($catalogDoc, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
+            if ($docLf.Contains('<!-- BEGIN GENERATED THEME CATALOG -->')) {
+                $docUpdatedLf = ConvertTo-UpdatedBoundedBlock `
+                    -TextLf $docLf `
+                    -BeginMarker '<!-- BEGIN GENERATED THEME CATALOG -->' `
+                    -EndMarker '<!-- END GENERATED THEME CATALOG -->' `
+                    -BodyLf (Build-ReadmeThemeCatalogBlock -ClassicSlugs $classicSlugs -HolidaySlugs $holidaySlugs)
+                & $syncFileContent $catalogDoc $docUpdatedLf
+            }
         }
     }
 

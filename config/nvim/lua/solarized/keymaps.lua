@@ -107,7 +107,7 @@ function M.setup(opts)
     map("x", "<LeftRelease>", '<LeftRelease>"+ygv', { silent = true, desc = "Auto-copy mouse selection to clipboard" })
     map("x", "<C-c>", '"+y', { silent = true, desc = "Copy visual selection to system clipboard" })
     map("x", "<M-c>", '"+y', { silent = true, desc = "Copy visual selection to system clipboard" })
-    map({ "n", "i", "v", "t" }, "<M-v>", function()
+    map({ "n", "i", "x", "t" }, "<M-v>", function()
         local text = vim.fn.getreg("+")
         if type(text) == "string" and text ~= "" then
             vim.api.nvim_paste(text, true, -1)
@@ -138,10 +138,10 @@ function M.setup(opts)
     map("n", "<C-k>", internal_split_nav("k"), { desc = "Move to upper split" })
     map("n", "<C-l>", internal_split_nav("l"), { desc = "Move to right split" })
 
-    map({ "n", "i", "v", "t" }, "<M-h>", smart_pane_nav("h", "L"), { desc = "Move to left split or pane" })
-    map({ "n", "i", "v", "t" }, "<M-j>", smart_pane_nav("j", "D"), { desc = "Move to lower split or pane" })
-    map({ "n", "i", "v", "t" }, "<M-k>", smart_pane_nav("k", "U"), { desc = "Move to upper split or pane" })
-    map({ "n", "i", "v", "t" }, "<M-l>", smart_pane_nav("l", "R"), { desc = "Move to right split or pane" })
+    map({ "n", "i", "x", "t" }, "<M-h>", smart_pane_nav("h", "L"), { desc = "Move to left split or pane" })
+    map({ "n", "i", "x", "t" }, "<M-j>", smart_pane_nav("j", "D"), { desc = "Move to lower split or pane" })
+    map({ "n", "i", "x", "t" }, "<M-k>", smart_pane_nav("k", "U"), { desc = "Move to upper split or pane" })
+    map({ "n", "i", "x", "t" }, "<M-l>", smart_pane_nav("l", "R"), { desc = "Move to right split or pane" })
 
     -- Buffer cycling and side mouse button (Mouse4/Mouse5) jumplist navigation
     map("n", "H", "<cmd>bprevious<CR>", { silent = true, desc = "Previous buffer" })
@@ -171,11 +171,11 @@ function M.setup(opts)
         end
     end, { silent = true, desc = "Follow Markdown/file/web link under cursor" })
 
-    -- Visual indent and line movement
-    map("v", "<", "<gv", { desc = "Indent left" })
-    map("v", ">", ">gv", { desc = "Indent right" })
-    map("v", "J", ":m '>+1<CR>gv=gv", { desc = "Move text down" })
-    map("v", "K", ":m '<-2<CR>gv=gv", { desc = "Move text up" })
+    -- Visual indent and line movement (x mode leaves Select-mode snippet placeholders untouched)
+    map("x", "<", "<gv", { desc = "Indent left" })
+    map("x", ">", ">gv", { desc = "Indent right" })
+    map("x", "J", ":m '>+1<CR>gv=gv", { desc = "Move text down" })
+    map("x", "K", ":m '<-2<CR>gv=gv", { desc = "Move text up" })
 
     -- Project file explorer toggle: mini.files (Space+e at buffer dir / Space+E at cwd, falling back to Lexplore)
     local function toggle_file_explorer(use_cwd)

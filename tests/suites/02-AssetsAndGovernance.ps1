@@ -97,6 +97,14 @@ if ((Test-Path -LiteralPath $zellijCfgPath) -and (Test-Path -LiteralPath $zellij
         $zellijCfgRaw -match 'toggle-modal" "new"' -and
         $zellijCfgRaw -match 'toggle-modal" "dir"' -and
         $zellijCfgRaw -match 'bind "Alt u"' -and
+        $zellijCfgRaw -match 'bind "Alt w"' -and
+        $zellijCfgRaw -match 'bind "Alt W" "Alt Shift w"' -and
+        $zellijCfgRaw -match 'bind "Alt M" "Alt Shift m"' -and
+        $zellijCfgRaw -match 'bind "Alt Shift Left"' -and
+        $zellijCfgRaw -cnotmatch 'bind "Alt s"' -and
+        $zellijCfgRaw -cnotmatch 'bind "Alt S"' -and
+        $zellijCfgRaw -cnotmatch 'bind "Alt m"' -and
+        $zellijCfgRaw -cnotmatch 'bind "Alt Left"\s*\{' -and
         $zellijCfgRaw -match '"F1"' -and
         $zellijCfgRaw -match 'file:windows-settings-bar' -and
         (Test-Path -LiteralPath $wsBarLinksPath -PathType Leaf) -and
@@ -124,6 +132,8 @@ if ((Test-Path -LiteralPath $zellijCfgPath) -and (Test-Path -LiteralPath $zellij
         } else {
             Add-TestFail 'zellij setup --check' "Exit codes ($zjExit3, $zjExit2): $zjCheck3"
         }
+    } else {
+        Add-TestSkip -Name 'zellij setup --check' -Tag 'zellij' -Reason 'zellij binary not found in PATH'
     }
 } else {
     Add-TestFail 'config/zellij/ files missing' 'Expected config.kdl, ide-3pane.kdl, ide-2pane.kdl, and themes/windows-settings.kdl'
@@ -153,27 +163,34 @@ if ((Test-Path -LiteralPath $wsBarCargo) -and (Test-Path -LiteralPath $wsBarLock
     Add-TestFail 'plugin/ws-bar/ files missing' 'Expected Cargo.toml, Cargo.lock, and src/{main,palette,roles,render}.rs'
 }
 
-# 5. Governance, AGENTS.md < 24 KB, docs/*, .agents/*, and Invoke-DocLint.ps1
+# 5. Governance, AGENTS.md <= 150 lines & < 24 KB, docs/*, .agents/*, and Invoke-DocLint.ps1
 $agentsPath = Join-Path $RootDir 'AGENTS.md'
 $agentsBytes = if (Test-Path -LiteralPath $agentsPath) { (Get-Item -LiteralPath $agentsPath).Length } else { 999999 }
-if ($agentsBytes -lt 24576 -and -not (Test-Path -LiteralPath (Join-Path $RootDir 'CLAUDE.md')) -and -not (Test-Path -LiteralPath (Join-Path $RootDir '.agents\AGENTS.md'))) {
-    Add-TestPass "Single canonical AGENTS.md ($agentsBytes bytes < 24 KB budget) with zero duplicate agent files"
+$agentsLines = if (Test-Path -LiteralPath $agentsPath) { ([System.IO.File]::ReadAllLines($agentsPath)).Count } else { 999999 }
+if ($agentsBytes -lt 24576 -and $agentsLines -le 150 -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir 'CLAUDE.md')) -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir '.agents\AGENTS.md')) -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir 'llms.txt')) -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir '.agents\skills\mono-tui-design\references'))) {
+    Add-TestPass "Single canonical AGENTS.md ($agentsLines lines, $agentsBytes bytes < 24 KB); llms.txt & vendored refs retired"
 } else {
-    Add-TestFail 'AGENTS.md budget / single-file invariant' "Bytes=$agentsBytes or duplicate CLAUDE.md/.agents/AGENTS.md found"
+    Add-TestFail 'AGENTS.md budget / retired files invariant' "Lines=$agentsLines Bytes=$agentsBytes or duplicate/retired files found"
 }
 
 foreach ($govDoc in @(
     @{ Rel = 'LICENSE';                          Pattern = 'Apache License\s+Version 2\.0' },
-    @{ Rel = 'AGENTS.md';                        Pattern = 'Universal semantic color contract' },
-    @{ Rel = 'CONTRIBUTING.md';                  Pattern = 'Pre-completion verification checklist' },
+    @{ Rel = 'AGENTS.md';                        Pattern = 'zero-dependency Go' },
+    @{ Rel = 'CONTRIBUTING.md';                  Pattern = 'Pull request checklist' },
     @{ Rel = 'SECURITY.md';                      Pattern = 'Private Vulnerability Reporting' },
-    @{ Rel = 'llms.txt';                         Pattern = '## Core components' },
+    @{ Rel = 'docs\ide-guide.md';                Pattern = 'Launch and arrange a workspace' },
+    @{ Rel = 'docs\customization.md';            Pattern = 'BEGIN GENERATED THEME CATALOG' },
+    @{ Rel = 'docs\reference.md';                Pattern = 'Developer toolchains and modern CLI suite' },
     @{ Rel = 'docs\color-architecture.md';       Pattern = 'BEGIN GENERATED THEME CATALOG' },
-    @{ Rel = 'docs\ide-architecture.md';         Pattern = 'NamedPipeClientStream' },
+    @{ Rel = 'docs\ide-architecture.md';         Pattern = 'internal/nvimrpc' },
     @{ Rel = 'docs\writing-style.md';            Pattern = 'backtick' },
-    @{ Rel = '.agents\rules\monospace-tui.md';   Pattern = 'mono-tui v0\.2\.5' },
-    @{ Rel = '.agents\skills\mono-tui-design\SKILL.md'; Pattern = 'mono-tui' },
-    @{ Rel = '.agents\skills\mono-tui-audit\SKILL.md';  Pattern = 'mono-tui' }
+    @{ Rel = '.agents\rules\monospace-tui.md';   Pattern = 'Monospace TUI design standard' },
+    @{ Rel = '.agents\skills\mono-tui-design\SKILL.md'; Pattern = 'Monospace TUI' },
+    @{ Rel = '.agents\skills\mono-tui-audit\SKILL.md';  Pattern = 'Monospace TUI' }
 )) {
     $govFull = Join-Path $RootDir $govDoc.Rel
     if ((Test-Path -LiteralPath $govFull) -and ((Get-Content -LiteralPath $govFull -Raw) -match $govDoc.Pattern)) {
@@ -189,6 +206,14 @@ if ($LASTEXITCODE -eq 0) {
     Add-TestPass 'Invoke-DocLint.ps1 passed (typography, links, CLI/toolchain/keybinding sync, and mono-tui overrides)'
 } else {
     Add-TestFail 'Invoke-DocLint.ps1' $docLintOut
+}
+
+$keybindLintScript = Join-Path $RootDir 'tests\lint\Invoke-KeybindLint.ps1'
+$keybindLintOut = (& pwsh -NoProfile -File $keybindLintScript 2>&1) -join "`n"
+if ($LASTEXITCODE -eq 0) {
+    Add-TestPass 'Invoke-KeybindLint.ps1 passed (cross-layer keybind, TUI label, cheatsheet, and doc parity)'
+} else {
+    Add-TestFail 'Invoke-KeybindLint.ps1' $keybindLintOut
 }
 
 # 6. configuration.dsc.yaml & mise.toml
@@ -211,6 +236,20 @@ if ($miseContent -match 'shellcheck\s*=\s*"latest"' -and
     Add-TestPass 'TOML valid: mise.toml (31 polyglot tools including shellcheck, npm LSPs, Zellij & Go isolation)'
 } else {
     Add-TestFail 'mise.toml validation' 'Missing shellcheck, zellij, npm LSPs, or Go isolation in mise.toml'
+}
+
+$miseLockPath = Join-Path $RootDir 'mise.lock'
+$miseLockRaw = if (Test-Path -LiteralPath $miseLockPath -PathType Leaf) { Get-Content -LiteralPath $miseLockPath -Raw } else { '' }
+if ($miseLockRaw -match 'lockfile_version\s*=\s*\d+' -and
+    $miseLockRaw -match 'platforms\.windows-x64' -and
+    $miseLockRaw -match '\[\[tools\.go\]\]' -and
+    $miseLockRaw -match '\[\[tools\.neovim\]\]' -and
+    $miseLockRaw -match '\[\[tools\.zellij\]\]' -and
+    $miseLockRaw -match '\[\[tools\.bat\]\]' -and
+    $miseLockRaw -match '\[\[tools\.fzf\]\]') {
+    Add-TestPass 'TOML valid: mise.lock (Windows platform checksums for go, neovim, zellij, bat, and fzf)'
+} else {
+    Add-TestFail 'mise.lock validation' 'Missing mise.lock, lockfile_version, windows-x64 platforms, or core tool entries'
 }
 
 # 7. 22 Theme Definitions, WCAG Monotonic Contrast, --check-assets, 22 bat & 22 btop Themes
@@ -276,15 +315,16 @@ if ($syntaxFiles.Count -eq 37 -and $scmFiles.Count -eq 43 -and $sampleFiles.Coun
 $vimrcContent = Get-Content -LiteralPath (Join-Path $RootDir 'config\vim\_vimrc') -Raw
 if ($vimrcContent -match 'BEGIN GENERATED BUILTIN THEMES' -and
     $vimrcContent -match 'BEGIN GENERATED HOLIDAY SCHEDULE' -and
+    $vimrcContent -match 'set nomodeline' -and
     $vimrcContent -match 'dracula' -and
     $vimrcContent -match 'rose-pine' -and
     $vimrcContent -match 's:SmartHome\(\)' -and
     $vimrcContent -match '<kHome>' -and
     $vimrcContent -match '<Space>w' -and
     $vimrcContent -match 'smoothscroll') {
-    Add-TestPass 'Standalone config/vim/_vimrc valid (22 generated themes, holiday schedule, <Space>w/h, Smart-Home, smoothscroll)'
+    Add-TestPass 'Standalone config/vim/_vimrc valid (nomodeline, 22 themes, holiday schedule, <Space>w/h, Smart-Home, smoothscroll)'
 } else {
-    Add-TestFail 'config/vim/_vimrc validation' 'Missing generated 22-theme blocks, <Space>w, Smart-Home, or smoothscroll'
+    Add-TestFail 'config/vim/_vimrc validation' 'Missing nomodeline, generated 22-theme blocks, <Space>w, Smart-Home, or smoothscroll'
 }
 
 $cmdAutorunPath = Join-Path $RootDir 'config\cmd\autorun.cmd'
