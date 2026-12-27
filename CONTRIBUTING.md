@@ -7,7 +7,7 @@ multi-file component contracts, and pull request standards. For end-user documen
 ## Prerequisites and verification commands
 
 Contributors need Windows 10 or Windows 11, PowerShell 7+ (`pwsh`), Git for Windows, and `PSScriptAnalyzer`
-(`Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`). Optional integration tools include Go (`1.22+`), `revive`,
+(`Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`). Optional integration tools include Go (`1.27.5+`), `revive`,
 WinLibs MinGW64 (for `go test -race`), Rust (`wasm32-wasip1`), `zellij` (`0.46+`), `nvim`, `oh-my-posh`, `bat`, and
 `mise`.
 
