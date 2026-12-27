@@ -5,6 +5,7 @@ package launcher
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,14 +36,14 @@ func readPIDFile(path string) int {
 		return 0
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n > math.MaxUint32 {
 		return 0
 	}
 	return n
 }
 
 func isProcessAlive(pid int) bool {
-	if pid <= 0 {
+	if pid <= 0 || pid > math.MaxUint32 {
 		return false
 	}
 	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(pid))
