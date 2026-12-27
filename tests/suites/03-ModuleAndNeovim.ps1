@@ -58,30 +58,21 @@ if ($env:GOPATH -and $env:GOCACHE -and $env:ELAN_HOME -and
     Add-TestFail 'Module environment exports' "GOPATH=$env:GOPATH, ELAN_HOME=$env:ELAN_HOME, JQ=$env:JQ_COLORS, FZF=$env:FZF_DEFAULT_OPTS"
 }
 
-# Verify v() RPC routing & --listen Editor socket recovery
+# Verify v() RPC routing & --listen Editor socket recovery via Go ide.exe
 $devRaw = Get-Content -LiteralPath (Join-Path $RootDir 'module\Developer.ps1') -Raw
-$coreModPath = Join-Path $RootDir 'libexec\ide\Core.ps1'
-$rpcModPath = Join-Path $RootDir 'libexec\ide\Rpc.ps1'
-$rpcRaw = Get-Content -LiteralPath $rpcModPath -Raw
-$parsedV = & {
-    . $coreModPath
-    . $rpcModPath
-    ConvertFrom-EditorCliArgList -RawArgs @('+42', '+/search', '-c', 'set wrap', '--', '-dash.txt', 'sample.go:18:4') -BaseCwd $RootDir
-}
-if ($devRaw -match 'Send-IdeEditorBatch' -and
+$pipeWinPath = Join-Path $RootDir 'internal\nvimrpc\pipe_windows.go'
+$rpcGoPath = Join-Path $RootDir 'internal\nvimrpc\rpc.go'
+$rpcGoRaw = if (Test-Path -LiteralPath $rpcGoPath) { Get-Content -LiteralPath $rpcGoPath -Raw } else { '' }
+$pipeWinRaw = if (Test-Path -LiteralPath $pipeWinPath) { Get-Content -LiteralPath $pipeWinPath -Raw } else { '' }
+if ($devRaw -match '_internal open-batch' -and
     $devRaw -match '--listen' -and
-    $rpcRaw -match 'NamedPipeClientStream' -and
-    $rpcRaw -match 'checktime' -and
-    $rpcRaw -match 'haslocaldir' -and
-    $parsedV.CanRouteRpc -and
-    $parsedV.GlobalLine -eq 42 -and
-    $parsedV.ExCmds.Count -eq 2 -and
-    $parsedV.FileTargets.Count -eq 2 -and
-    $parsedV.FileTargets[0].path.EndsWith('-dash.txt') -and
-    $parsedV.FileTargets[1].line -eq 18) {
-    Add-TestPass 'Smart editor opener v() supports multi-file RPC, NamedPipeClientStream MsgPack-RPC, checktime, and --listen Editor recovery'
+    $pipeWinRaw -match 'DialAndExchange' -and
+    $rpcGoRaw -match 'checktime' -and
+    $rpcGoRaw -match 'haslocaldir' -and
+    $rpcGoRaw -match 'ParseEditorCLIArgs') {
+    Add-TestPass 'Smart editor opener v() routes multi-file batches via Go ide.exe _internal open-batch and Win32 Named Pipe RPC'
 } else {
-    Add-TestFail 'v() & Rpc.ps1 validation' 'Missing NamedPipeClientStream, --listen recovery, checktime, or multi-file arg parsing'
+    Add-TestFail 'v() & internal/nvimrpc validation' 'Missing _internal open-batch, --listen recovery, DialAndExchange, checktime, or ParseEditorCLIArgs'
 }
 
 # Verify modular Neovim lua/solarized/*.lua, lazy-lock.json (snacks.nvim), ftplugin/java.lua, and sync-treesitter.lua
@@ -122,9 +113,10 @@ if ($nvimCmd) {
     try {
         $env:NVIM_TS_SKIP_AUTO_INSTALL = '1'
         $env:GIT_DEFAULT_REF_FORMAT = 'files'
-        $nvimSmoke = (& $nvimCmd.Source -i NONE --headless -u (Join-Path $nvimDir 'init.lua') '+Theme dracula' '+Theme rose-pine' '+Theme solarized-dark' '+qa' 2>&1) -join "`n"
+        $hardeningLua = "assert(vim.o.writebackup == true, 'writebackup'); assert(vim.o.modeline == false, 'modeline'); assert(vim.o.exrc == false, 'exrc'); assert(type(_G.hs_on_ai_done) == 'function' and _G.hs_on_ai_done() == 1, 'hs_on_ai_done'); local imgs = require('solarized.images'); assert(type(imgs.check_snacks_api) == 'function', 'check_snacks_api'); assert(imgs.is_safe_local_raster_image('https://example.com/a.png') == false, 'remote img'); assert(imgs.is_safe_local_raster_image('data:image/png;base64,abc') == false, 'data img')"
+        $nvimSmoke = (& $nvimCmd.Source -i NONE --headless -u (Join-Path $nvimDir 'init.lua') '+Theme dracula' '+Theme rose-pine' '+Theme solarized-dark' "+lua $hardeningLua" '+qa' 2>&1) -join "`n"
         if ($LASTEXITCODE -eq 0) {
-            Add-TestPass 'Headless Neovim (-i NONE) loads all 11 solarized modules and switches across 22 themes cleanly'
+            Add-TestPass 'Headless Neovim (-i NONE) loads all 11 solarized modules, security options, hs_on_ai_done, and image guards'
         } else {
             Add-TestFail 'Headless Neovim theme smoke check' "Exit=$($LASTEXITCODE): $nvimSmoke"
         }
@@ -142,4 +134,6 @@ if ($nvimCmd) {
         $env:NVIM_TS_SKIP_AUTO_INSTALL = $prevSkipTs
         $env:GIT_DEFAULT_REF_FORMAT = $prevGitRefFmt
     }
+} else {
+    Add-TestSkip -Name 'Headless Neovim theme, security & links smoke check' -Tag 'nvim' -Reason 'nvim binary not found in PATH'
 }

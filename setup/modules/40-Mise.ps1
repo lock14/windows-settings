@@ -22,9 +22,24 @@ if (-not (Get-Command Sync-MisePathsCache -CommandType Function -ErrorAction Sil
 Write-SetupStage -Stage '40-Mise' -Message 'Configuring Mise runtime manager and polyglot toolchains...'
 
 $userHome = if ($HOME) { $HOME } else { $env:USERPROFILE }
+$miseConfigDir = Join-Path (Join-Path $userHome '.config') 'mise'
 $miseConfigSrc = Join-Path $RepoRoot 'mise.toml'
-$miseConfigDest = Join-Path (Join-Path (Join-Path $userHome '.config') 'mise') 'config.toml'
+$miseConfigDest = Join-Path $miseConfigDir 'config.toml'
 Deploy-ConfigFile -Name 'Global Mise configuration' -SourcePath $miseConfigSrc -DestinationPath $miseConfigDest -DryRun:$DryRun
+$miseLockSrc = Join-Path $RepoRoot 'mise.lock'
+if (Test-Path -LiteralPath $miseLockSrc -PathType Leaf) {
+    Deploy-ConfigFile -Name 'Global Mise lockfile' -SourcePath $miseLockSrc -DestinationPath (Join-Path $miseConfigDir 'mise.lock') -DryRun:$DryRun
+}
+$miseLocksDirSrc = Join-Path (Join-Path $RepoRoot '.mise') 'locks'
+if (Test-Path -LiteralPath $miseLocksDirSrc -PathType Container) {
+    $miseLocksDirDest = Join-Path (Join-Path $miseConfigDir '.mise') 'locks'
+    if ($DryRun) {
+        Write-SetupDryRun "Would sync .mise/locks directory to $miseLocksDirDest"
+    } else {
+        New-Item -ItemType Directory -Force -Path $miseLocksDirDest | Out-Null
+        Copy-Item -Path (Join-Path $miseLocksDirSrc '*') -Destination $miseLocksDirDest -Recurse -Force
+    }
+}
 
 $elanHome = if ($env:ELAN_HOME -and $env:ELAN_HOME.Trim()) {
     $env:ELAN_HOME.Trim()

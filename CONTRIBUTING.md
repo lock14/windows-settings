@@ -1,103 +1,111 @@
 # Contributing to windows-settings
 
-This document outlines the architectural invariants, multi-file component contracts, local development workflow, verification requirements, and pull request conventions for `github.com/lock14/windows-settings`.
+Thank you for contributing to `windows-settings`. This guide covers the repository layout, local verification commands,
+multi-file component contracts, and pull request standards. For end-user documentation, see [README.md](README.md) and
+[docs/reference.md](docs/reference.md).
 
-## Core architectural and safety principles
+## Prerequisites and verification commands
 
-All contributions must respect the repository invariants:
+Contributors need Windows 10 or Windows 11, PowerShell 7+ (`pwsh`), Git for Windows, and `PSScriptAnalyzer`
+(`Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`). Optional integration tools include Go (`1.22+`), `revive`,
+WinLibs MinGW64 (for `go test -race`), Rust (`wasm32-wasip1`), `zellij` (`0.46+`), `nvim`, `oh-my-posh`, `bat`, and
+`mise`.
 
-* **Portability and zero personal paths**: Never commit personal user directories or machine-specific paths such as `C:\Users\<username>\`, `/Users/<username>/`, or `/home/<username>/`. Always use canonical PowerShell and Windows environment variables (`$HOME`, `$env:USERPROFILE`, `$env:LOCALAPPDATA`, `$env:APPDATA`, `$PROFILE`) and construct paths with `Join-Path` and `Split-Path`.
-* **Strict line-ending discipline**:
-  * `.ps1`, `.psm1`, `.psd1`, `.cmd`, `.bat`, and `.doskey` files use `CRLF` (`\r\n`) line endings because `cmd.exe` miscalculates byte offsets after `chcp 65001 >nul` if a batch script uses `LF`.
-  * `.md`, `.json`, `.kdl`, `.yml`, `.yaml`, `.toml`, `.lock`, `.rs`, `.lua`, `.scm`, `.theme`, `.tmTheme`, `.sublime-syntax`, `.gitconfig`, `.conf`, `.txt`, and `LICENSE` files use `LF` (`\n`) line endings.
-* **Non-destructive backups, idempotency, and dry-run support**:
-  * Provisioning and uninstall flows (`setup.ps1`, `bootstrap.ps1`, and `setup/modules/*.ps1`) create a timestamped `.bak_<timestamp>` backup before modifying existing user files and skip backup creation when file content is already identical.
-  * Every provisioning, theme-switching, IDE orchestration, and system-update script (`setup.ps1`, `bootstrap.ps1`, `bin/theme.ps1`, `bin/ide.ps1`, `bin/update-system.ps1`) honors `-DryRun` or `--dry-run` without mutating files, registry keys, or running processes.
-* **High-speed shell startup**:
-  * `$PROFILE` remains a single-line `Import-Module WindowsSettings -DisableNameChecking -ErrorAction SilentlyContinue` statement.
-  * Never introduce `Get-ChildItem -Recurse`, `Get-Command` `PATH` scans, or synchronous external child processes inside `module/` startup paths; rely on compiled `.ps1` caches under `$HOME\.cache\powershell\`.
-* **Universal semantic color contract**:
-  * Syntax grammars, Tree-sitter queries, prompts, terminal profiles, and filesystem palettes adhere to the 3-tier semantic color contract across all 22 built-in palettes (14 classic developer palettes and 8 US Holiday themes) and 40 languages: `BASE0` and `BASE01` monotone ground, `YELLOW` reserved exclusively for control flow, `GREEN` declarations and primitive types, `BLUE` routine declarations and section headers, `VIOLET` annotations and imports, `CYAN` strings and paths, `MAGENTA` constants and literals, and `ORANGE` directives and Markdown H1 headings.
+| Check | Command | Purpose |
+| :--- | :--- | :--- |
+| Build Go IDE CLI | `pwsh -NoProfile -File ./setup/modules/45-GoBins.ps1 -RepoRoot .` | Atomically compile zero-dependency `.build/ide.exe` from `cmd/ide/` and `internal/` |
+| Go lint and race tests | `gofmt -l cmd internal`, `go vet ./...`, `revive -set_exit_status -config revive.toml ./...`, `go test -race -shuffle=on -count=1 ./...` | Verify Go formatting, static rules, and concurrency safety across all 17 packages |
+| Theme asset sync | `pwsh -NoProfile -File ./bin/theme.ps1 --sync-assets` | Regenerate `.tmTheme`, `btop4win`, Windows Terminal, Zellij, Vim, completion, WASM, and doc catalog assets |
+| Theme asset check | `pwsh -NoProfile -File ./bin/theme.ps1 --check-assets` | Confirm zero drift across derived theme assets and generated blocks |
+| Documentation lint | `pwsh -NoProfile -File ./tests/lint/Invoke-DocLint.ps1` | Validate typography, links, `README.md` and `AGENTS.md` budgets, and CLI or toolchain parity |
+| Keybind parity lint | `pwsh -NoProfile -File ./tests/lint/Invoke-KeybindLint.ps1` | Validate cross-layer keybindings across Zellij, `ws-bar`, Windows Terminal, Go `ide.exe`, Neovim, and docs |
+| PowerShell lint | `Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1` | Enforce PowerShell static analysis rules with zero errors or warnings |
+| WASM top-bar plugin | `cargo test --manifest-path plugin/ws-bar/Cargo.toml` | Test Rust WASM shelf rendering, link highlighting, and role classification |
+| Full test suite | `$env:STRICT_TESTS='1'; $null \| pwsh -NoProfile -File ./tests/test_settings.ps1` | Run all 8 modular test suites with strict zero-skip accounting |
 
-## Component structure and multi-file contracts
+## Repository architecture and layout
 
-Keep components uniform across shells and tools, and never commit ad-hoc scratch scripts, patch files, or `.bak` backups into the repository tree:
+The repository separates thin entrypoints and dual-execution binaries from compiled Go packages, installer stages,
+declarative configs, themes, and automated tests:
 
-1. **Adding or updating a CLI utility**:
-   * **PowerShell script**: Implement `bin/<name>.ps1` (`CRLF`) with `[CmdletBinding()]`, `$ErrorActionPreference = 'Stop'`, pipeline input support where applicable, and `--dry-run` for stateful operations. Keep `bin/` restricted strictly to user-facing executables and place private PowerShell domain libraries under `libexec/<name>/` (`CRLF`).
-   * **Batch wrapper**: Add `bin/<name>.cmd` (`CRLF`) invoking `pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0<name>.ps1" %*`.
-   * **Shell integration**: Register a wrapper or alias in `module/Utilities.ps1` or `module/Developer.ps1`, export it in `module/WindowsSettings.psd1`, add tab completion in `module/Completions.ps1`, add a `doskey` macro in `config/cmd/macros.doskey`, document it in [README.md](README.md), and add test coverage in `tests/`.
-2. **Adding or updating a built-in theme palette**:
-   * **Palette definition**: Declare `THEME_CATEGORY`, `THEME_ORDER`, and all semantic and ANSI hex slots (plus `HOLIDAY_DATE`, `HOLIDAY_ICON`, `HOLIDAY_BADGE`, and `HOLIDAY_BANNER` for holiday themes) in `config/themes/<slug>.theme`.
-   * **Deterministic asset synchronization**: Run `pwsh -NoProfile -File ./bin/theme.ps1 --sync-assets` (verified in CI by `--check-assets`) to regenerate `config/bat/themes/*-TrueColor.tmTheme`, `config/btop/themes/*.theme`, `config/terminal/windows-settings.json`, `config/terminal/settings.json`, `config/zellij/themes/windows-settings.kdl`, and bounded generated blocks in `config/vim/_vimrc`, `module/Completions.ps1`, `plugin/ws-bar/src/palette.rs`, [README.md](README.md), and `docs/color-architecture.md`.
-3. **Adding or updating language highlighting**:
-   * **Polyglot parity**: Add a representative sample in `tests/fixtures/sample-code/`, a standalone `.sublime-syntax` grammar in `config/bat/syntaxes/`, a Tree-sitter `.scm` query in `config/nvim/queries/` or `config/nvim/after/queries/`, and an extension mapping in `config/colors/LS_COLORS`.
-4. **Modifying the Zellij WASM top-bar plugin**:
-   * **Source-only tracking**: Keep Rust sources and `Cargo.lock` (`LF`) in `plugin/ws-bar/` while never committing `target/` directories or compiled `.wasm` binaries.
-   * **Build, lint, and fallback**: Verify changes with `cargo test --manifest-path plugin/ws-bar/Cargo.toml`, `cargo clippy --manifest-path plugin/ws-bar/Cargo.toml --target wasm32-wasip1 -- -D warnings`, and `cargo build --release --manifest-path plugin/ws-bar/Cargo.toml --target wasm32-wasip1`, and preserve automatic fallback to `zellij:bars` (`role "compact-bar"`) and geometric `MoveFocus` role bindings in `setup/lib/Deploy.ps1` when Rust is absent.
-
-## Development setup and local workflow
-
-Use the following prerequisites and commands to preview provisioning changes safely and run validation checks locally.
-
-### Prerequisites
-
-* Windows 10 or Windows 11
-* PowerShell 7 or higher (`pwsh`)
-* Git for Windows
-* `PSScriptAnalyzer` PowerShell module (`Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`)
-* Optional integration binaries: `oh-my-posh`, `zellij` (`0.46+`), `bat`, `nvim`, and `rustup` with `cargo` (`wasm32-wasip1` target)
-
-### Clone, preview, and test
-
-```powershell
-# Clone the repository
-git clone https://github.com/lock14/windows-settings.git
-Set-Location windows-settings
-
-# Preview setup and IDE actions without modifying system state
-.\setup.ps1 -DryRun
-.\setup.ps1 -User -DryRun -Theme nord
-.\bin\ide.ps1 --dry-run
-
-# Verify managed theme assets and generated blocks
-pwsh -NoProfile -File ./bin/theme.ps1 --check-assets
-
-# Run PowerShell static analysis
-Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
-
-# Run the automated validation and documentation lint suite
-$null | pwsh -NoProfile -File ./tests/test_settings.ps1
+```text
+windows-settings/
+├── SECURITY.md                        # Vulnerability reporting policy
+├── LICENSE                            # Apache License 2.0
+├── .github/                           # SHA-pinned CI, Security (Gitleaks, govulncheck, CodeQL), Dependabot, templates
+├── configuration.dsc.yaml             # WinGet DSC v3 declarative machine configuration
+├── mise.toml                          # Declarative polyglot toolchains, LSP servers, and CLI tools
+├── mise.lock                          # Windows platform checksum lockfile for Mise toolchains
+├── go.mod                             # Zero-dependency Go module for native compiled ide.exe
+├── revive.toml                        # Strict Go static analysis rules (20 rules, 120-column limit)
+├── bootstrap.ps1                      # Remote bootstrapper forwarding options to setup.ps1
+├── setup.ps1                          # Modular provisioning CLI (-User, -Gui, -Skip, -Uninstall, -DryRun)
+├── AGENTS.md                          # Concise root agent guardrails and component matrix (<=150 lines, <24 KB)
+├── CONTRIBUTING.md                    # Maintainer layout, verification commands, contracts, and PR standards
+│
+├── cmd/ide/                           # Go CLI entrypoint for .build/ide.exe
+├── internal/                          # 17 zero-dependency Go packages (ansi, constants, envpath, fleet, hooks, keymap, keys, launcher, links, monitor, nvimrpc, shellutil, theme, tty, vcs, workspace, zellij)
+│
+├── bin/                               # 7 dual-execution CLI utilities (.ps1 and .cmd on User PATH)
+├── libexec/theme/                     # Private PowerShell modules backing bin/theme.ps1
+├── setup/
+│   ├── lib/                           # Shared logging, backup-safe deployment, PATH, and cache libraries
+│   └── modules/                       # Numbered stage scripts (00-Packages.ps1 through 99-Uninstall.ps1, including 45-GoBins.ps1)
+│
+├── config/                            # Declarative tool, theme, multiplexer, shell, and editor configs
+├── module/                            # Autoloaded WindowsSettings PowerShell module (82 exported functions)
+├── plugin/ws-bar/                     # Rust wasm32-wasip1 1-line BASE02 Zellij IDE top-bar plugin
+│
+├── docs/                              # User guides, reference tables, and deep architectural specs
+│   ├── ide-guide.md                   # End-user IDE and AI workspace guide
+│   ├── customization.md               # End-user themes, terminals, prompts, and local hooks guide
+│   ├── reference.md                   # Unified CLI, keybinding, shortcut, and toolchain reference
+│   ├── color-architecture.md          # 22-theme semantic color contract, Pillars I-IX, and syntax rules
+│   ├── ide-architecture.md            # Zellij, ws-bar WASM, Win32 Named Pipe RPC, and AI hook specs
+│   └── writing-style.md               # Diataxis hierarchy, typography, and PowerShell escaping rules
+│
+├── .agents/                           # Self-contained Monospace TUI rules and design/audit skills
+│   ├── rules/monospace-tui.md         # Native windows-settings Monospace TUI specification
+│   └── skills/                        # mono-tui-design and mono-tui-audit workflows
+│
+└── tests/                             # Automated suites, linters, and polyglot fixtures
+    ├── test_settings.ps1              # Master runner with STRICT_TESTS=1 and ALLOWED_TEST_SKIPS
+    ├── sync-treesitter.lua            # Headless Tree-sitter parser installer
+    ├── lint/                          # Invoke-DocLint.ps1 and Invoke-KeybindLint.ps1
+    ├── suites/                        # 8 modular PowerShell domain test suites
+    └── fixtures/sample-code/          # 40-language polyglot sample corpus
 ```
 
-## Documentation boundaries and synchronization
+## Common contributor workflows
 
-* **User-facing documentation**: [README.md](README.md) covers installation, quick-start commands, IDE workflows, theme switching, shell shortcuts, standalone utilities, and local customization without internal implementation mechanics or agent rules.
-* **Contributor-facing documentation**: [CONTRIBUTING.md](CONTRIBUTING.md) covers local development setup, multi-file component contracts, static analysis, testing, and pull request guidelines.
-* **Agent and architectural specifications**: [AGENTS.md](AGENTS.md) is the single concise root index (`<24 KB`) linking deep subsystem specifications in `docs/color-architecture.md`, `docs/ide-architecture.md`, `docs/writing-style.md`, and `.agents/rules/monospace-tui.md`.
-* **Mandatory synchronization**: Whenever commands, flags, aliases, themes, directory layouts, or architectural invariants change, update [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), `docs/*.md`, and [llms.txt](llms.txt) in the same pull request.
+Follow these contracts when extending the repository:
 
-## Pre-completion verification checklist
+- **Add a standalone CLI utility**: Create `bin/<name>.ps1` (`CRLF`) and `bin/<name>.cmd` (`CRLF`), keep private
+  libraries under `libexec/<name>/`, register wrappers and completions in `module/` and `config/cmd/macros.doskey`,
+  document it in [docs/reference.md](docs/reference.md#standalone-utilities), and add tests in `tests/`.
+- **Add or update a built-in color theme**: Edit `config/themes/<slug>.theme`, run
+  `pwsh -NoProfile -File ./bin/theme.ps1 --sync-assets`, and verify zero drift with `--check-assets`.
+- **Add or update language highlighting**: Add a fixture in `tests/fixtures/sample-code/`, a standalone
+  `.sublime-syntax` in `config/bat/syntaxes/`, a `.scm` query in `config/nvim/queries/` or `config/nvim/after/queries/`
+  (never both), and a mapping in `config/colors/LS_COLORS`.
+- **Modify the Go IDE CLI**: Edit `cmd/ide/` or `internal/*/` (`LF`), keep `go.mod` strictly zero-dependency,
+  rebuild `.build/ide.exe` with `setup/modules/45-GoBins.ps1`, and run `gofmt`, `go vet`, `revive`, and
+  `go test -race`.
+- **Modify the Zellij WASM top-bar plugin**: Edit `plugin/ws-bar/src/` (`LF`, never committing `target/` or `*.wasm`),
+  preserve `zellij:bars` fallback, and verify with `cargo test`, `cargo clippy`, and `cargo build --release`.
 
-Before opening a pull request, ensure all of the following commands succeed without errors or warnings:
+## Pull request checklist
 
-```powershell
-# 1. Theme asset and generated-block parity
-pwsh -NoProfile -File ./bin/theme.ps1 --check-assets
+Before opening a pull request:
 
-# 2. PowerShell static analysis (zero errors and zero warnings)
-Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+1. Run all verification commands in the table above and confirm zero errors, zero skips, and zero warnings.
+2. Confirm zero hardcoded personal paths or untracked scratch artifacts appear in `git diff`.
+3. Update both user prose (`docs/ide-guide.md` or `docs/customization.md`) and lookup tables (`docs/reference.md`)
+   whenever adding or changing flags, shortcuts, or environment variables.
+4. Write imperative commit subjects targeting 50 characters (hard cap 72) with 72-column wrapped bodies, and submit PR
+   descriptions via `gh pr edit --body-file <path>` to avoid PowerShell backtick escaping.
 
-# 3. Full automated validation and documentation lint suite
-$null | pwsh -NoProfile -File ./tests/test_settings.ps1
+## Security and license
 
-# 4. Verify module import latency and clean working tree
-pwsh -NoProfile -Command "Measure-Command { Import-Module ./module/WindowsSettings.psd1 -DisableNameChecking }"
-git status --short
-```
-
-## Pull request guidelines
-
-1. **Branch naming**: Use descriptive prefixes such as `feat/zellij-monitor`, `fix/omp-cache-sync`, `perf/module-startup`, or `docs/ide-keybindings`.
-2. **Commit messages**: Follow Chris Beams' seven rules: write an imperative, capitalized subject line of 50 characters or fewer (hard cap at 72) with no trailing period (such as `Add Zellij session monitor` or `Strip bat flags in raw cat fallback`), followed by a blank line and a 72-character wrapped plain-text body explaining what changed and why.
-3. **Pull request description**: Complete the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) explaining "why" before "what" grouped by subsystem, and update the description via `gh pr edit --body-file` whenever follow-up commits expand or modify the branch.
+Report suspected vulnerabilities privately by following [SECURITY.md](SECURITY.md). This repository is licensed under
+the [Apache License 2.0](LICENSE).

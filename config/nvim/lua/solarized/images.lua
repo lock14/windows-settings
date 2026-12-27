@@ -72,6 +72,7 @@ if type(S) ~= "table" then
         standalone_probe_started = false,
         standalone_probe_inflight = false,
         installed = false,
+        notified_api_mismatch = false,
     }
     _G._hs_snacks_image_ctx = S
 end
@@ -182,15 +183,62 @@ local function is_u1_terminal_name(raw)
     return false, nil
 end
 
+local SAFE_RASTER_EXTS = {
+    png = true,
+    jpg = true,
+    jpeg = true,
+    gif = true,
+    webp = true,
+    bmp = true,
+    ico = true,
+    avif = true,
+    tif = true,
+    tiff = true,
+}
+
+local function is_remote_or_data_uri(src)
+    if type(src) ~= "string" then
+        return true
+    end
+    return src:find("^%w%w+://") ~= nil or src:find("^data:") ~= nil
+end
+
+local function is_regular_file(path)
+    if type(path) ~= "string" or path == "" then
+        return false
+    end
+    local uv = uv_lib()
+    if uv and uv.fs_stat then
+        local st = uv.fs_stat(path)
+        return st ~= nil and st.type == "file"
+    end
+    return vim.fn.filereadable(path) == 1
+end
+
+local function is_safe_local_raster_image(path)
+    if type(path) ~= "string" or path == "" or is_remote_or_data_uri(path) then
+        return false
+    end
+    local ext = path:match("%.([A-Za-z0-9]+)$")
+    if not ext or not SAFE_RASTER_EXTS[ext:lower()] then
+        return false
+    end
+    return is_regular_file(path)
+end
+
+function M.is_safe_local_raster_image(path)
+    return is_safe_local_raster_image(path)
+end
+
 function M.resolve_doc_image(file, src)
-    if type(src) ~= "string" or src == "" or src:find("^%w%w+://") then
+    if type(src) ~= "string" or src == "" or is_remote_or_data_uri(src) then
         return nil
     end
     local uv = uv_lib()
     local home_dir = vim.env.HOME or vim.env.USERPROFILE or "~"
     local expanded = src:gsub("^~[/\\]", home_dir .. "/")
     if expanded:sub(1, 1) == "/" or expanded:match("^%a:[/\\]") or expanded:match("^\\\\") then
-        if vim.fn.filereadable(expanded) == 1 then
+        if is_safe_local_raster_image(expanded) then
             return (uv and uv.fs_realpath and uv.fs_realpath(expanded)) or vim.fs.normalize(expanded)
         end
         return nil
@@ -210,7 +258,7 @@ function M.resolve_doc_image(file, src)
 
     for _, root in ipairs(roots) do
         local cand = root .. "/" .. expanded
-        if vim.fn.filereadable(cand) == 1 then
+        if is_safe_local_raster_image(cand) then
             return (uv and uv.fs_realpath and uv.fs_realpath(cand)) or vim.fs.normalize(cand)
         end
     end
@@ -222,16 +270,13 @@ function M.resolve_doc_image(file, src)
             local dir = root .. "/" .. sub
             if vim.fn.isdirectory(dir) == 1 then
                 local cand = dir .. "/" .. expanded
-                if vim.fn.filereadable(cand) == 1 then
+                if is_safe_local_raster_image(cand) then
                     return (uv and uv.fs_realpath and uv.fs_realpath(cand)) or vim.fs.normalize(cand)
                 end
             end
         end
     end
 
-    if roots[1] then
-        return vim.fs.normalize(roots[1] .. "/" .. expanded)
-    end
     return nil
 end
 
@@ -1147,19 +1192,58 @@ local function register_minifiles_autocmds()
     })
 end
 
+local SNACKS_API_CONTRACT = {
+    { mod = "snacks.image", key = "SnacksImg", fields = { setup = "function", supports = "function", supports_file = "function", config = "table" } },
+    { mod = "snacks.image.terminal", key = "Terminal", fields = { envs = "function", size = "function", request = "function" } },
+    { mod = "snacks.image.placement", key = "Placement", fields = { state = "function", close = "function", update = "function", clean = "function" } },
+    { mod = "snacks.image.image", key = "Image", fields = { new = "function", send = "function" } },
+    { mod = "snacks.image.inline", key = "Inline", fields = { new = "function" } },
+    { mod = "snacks.image.doc", key = "Doc", fields = { find_visible = "function" } },
+    { mod = "snacks.image.buf", key = "Buf", fields = { _attach = "function", attach = "function" } },
+    { mod = "snacks.image.util", key = "Util", fields = { fit = "function" } },
+}
+
+function M.check_snacks_api()
+    local mods = {}
+    local mismatches = {}
+    for _, spec in ipairs(SNACKS_API_CONTRACT) do
+        local ok, loaded = pcall(require, spec.mod)
+        if not ok or type(loaded) ~= "table" then
+            table.insert(mismatches, spec.mod .. " (missing)")
+        else
+            mods[spec.key] = loaded
+            for field, expected_type in pairs(spec.fields) do
+                local actual_type = type(loaded[field])
+                if actual_type ~= expected_type then
+                    table.insert(
+                        mismatches,
+                        string.format("%s.%s (expected %s, got %s)", spec.mod, field, expected_type, actual_type)
+                    )
+                end
+            end
+        end
+    end
+    table.sort(mismatches)
+    return #mismatches == 0, mismatches, mods
+end
+
 local function install_snacks_overrides()
-    local SnacksImg = require("snacks.image")
-    local Terminal = require("snacks.image.terminal")
-    local Placement = require("snacks.image.placement")
-    local Image = require("snacks.image.image")
-    local Inline = require("snacks.image.inline")
-    local Doc = require("snacks.image.doc")
-    local Buf = require("snacks.image.buf")
-    local Util = require("snacks.image.util")
+    local ok, mismatches, mods = M.check_snacks_api()
+    if not ok then
+        return false, mismatches
+    end
+    local SnacksImg = mods.SnacksImg
+    local Terminal = mods.Terminal
+    local Placement = mods.Placement
+    local Image = mods.Image
+    local Inline = mods.Inline
+    local Doc = mods.Doc
+    local Buf = mods.Buf
+    local Util = mods.Util
 
     if Terminal._hs_installed then
         register_minifiles_autocmds()
-        return
+        return true, {}
     end
     Terminal._hs_installed = true
 
@@ -1266,9 +1350,21 @@ local function install_snacks_overrides()
     end
     Terminal._detect = Terminal.detect
 
-    -- Track Image instances, skip base64/sleep sends when unsupported, and fix upstream ipairs placement-id bug in Image:del
+    -- Track Image instances, skip remote/data URIs and non-regular files, and fix upstream ipairs placement-id bug in Image:del
     local orig_image_new = Image.new
     Image.new = function(src)
+        if is_remote_or_data_uri(src) or not is_regular_file(src) then
+            return {
+                id = -1,
+                src = tostring(src or ""),
+                sent = false,
+                placements = {},
+                ready = function() return false end,
+                failed = function() return true end,
+                send = function() end,
+                del = function() end,
+            }
+        end
         local img = orig_image_new(src)
         if type(img) == "table" and img.id then
             S.tracked_images[img.id] = img
@@ -1401,6 +1497,7 @@ local function install_snacks_overrides()
     end
 
     -- Guard async Tree-sitter Doc.find_visible callbacks against firing after a client switch/teardown
+    -- and drop remote/data URIs or non-raster/non-regular targets before Snacks invokes curl/converters.
     local orig_find_visible = Doc.find_visible
     Doc.find_visible = function(buf, cb)
         if not runtime.supported or not vim.api.nvim_buf_is_valid(buf) then
@@ -1413,6 +1510,16 @@ local function install_snacks_overrides()
             end
             if expected_inst and expected_inst._hs_closed then
                 return
+            end
+            if type(imgs) == "table" then
+                local filtered = {}
+                for _, item in ipairs(imgs) do
+                    local s = type(item) == "table" and item.src or nil
+                    if s == nil or is_safe_local_raster_image(s) then
+                        table.insert(filtered, item)
+                    end
+                end
+                imgs = filtered
             end
             if cb then
                 cb(imgs)
@@ -1539,6 +1646,7 @@ local function install_snacks_overrides()
 
     SnacksImg.setup()
     register_minifiles_autocmds()
+    return true, {}
 end
 
 local function register_lifecycle_autocmds(trigger_initial)
@@ -1586,7 +1694,7 @@ local function register_lifecycle_autocmds(trigger_initial)
 end
 
 function M.refresh()
-    if is_headless() then
+    if runtime.state == "api_mismatch" or is_headless() then
         return
     end
     if runtime.mode == "tmux" then
@@ -1600,6 +1708,9 @@ end
 function M.on_reload()
     _G.refresh_home_settings_images = M.refresh
     _G.refresh_windows_settings_images = M.refresh
+    if runtime.state == "api_mismatch" then
+        return
+    end
     if S.installed then
         register_minifiles_autocmds()
         register_lifecycle_autocmds(false)
@@ -1632,9 +1743,25 @@ function M.install()
     runtime.probed = headless
     runtime.term_name = headless and "headless" or "unknown"
     runtime.clients_key = ""
+    runtime.api_mismatch = nil
     runtime.state = headless and "headless" or "init"
 
-    install_snacks_overrides()
+    local ok, mismatches = install_snacks_overrides()
+    if not ok then
+        runtime.supported = false
+        runtime.placeholders = false
+        runtime.probed = true
+        runtime.state = "api_mismatch"
+        runtime.api_mismatch = table.concat(mismatches, ", ")
+        if not S.notified_api_mismatch then
+            S.notified_api_mismatch = true
+            vim.notify(
+                "solarized.images: snacks.nvim API mismatch (" .. runtime.api_mismatch .. "); image overrides disabled",
+                vim.log.levels.WARN
+            )
+        end
+        return
+    end
     register_lifecycle_autocmds(true)
 end
 

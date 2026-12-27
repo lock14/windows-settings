@@ -20,10 +20,13 @@ $sumFloat = 1.5, 2.5 | & $sumScript
 $sumHuman = '1K 2K' | sum -H
 $sumCol = sum -d ':' -k 2 'alpha:15:x' 'beta:25:y'
 $sumAvg = sum -a 10 20 30
-if ($sumRes -eq 55 -and $sumFloat -eq 4.0 -and $sumHuman -eq 3072 -and $sumCol -eq 40 -and $sumAvg -eq 20) {
-    Add-TestPass 'sum.ps1 handles pipelines, decimal precision, IEC -H suffixes, -d/-k columns, and -a averages'
+$sumBytes = '512B 1K' | & $sumScript -H
+& $sumScript -f '%n' 1 2>$null
+$sumBadFmtRc = $LASTEXITCODE
+if ($sumRes -eq 55 -and $sumFloat -eq 4.0 -and $sumHuman -eq 3072 -and $sumCol -eq 40 -and $sumAvg -eq 20 -and $sumBytes -eq 1536 -and $sumBadFmtRc -ne 0) {
+    Add-TestPass 'sum.ps1 handles pipelines, decimals, IEC -H (including B), -d/-k, -a, and rejects invalid -f formats'
 } else {
-    Add-TestFail 'sum.ps1' "Unexpected results: $sumRes, $sumFloat, $sumHuman, $sumCol, $sumAvg"
+    Add-TestFail 'sum.ps1' "Unexpected results: $sumRes, $sumFloat, $sumHuman, $sumCol, $sumAvg, $sumBytes, badFmt=$sumBadFmtRc"
 }
 
 $repeatScript = Join-Path $RootDir 'bin\repeat-until-success.ps1'
@@ -85,6 +88,20 @@ try {
     } else {
         Add-TestFail 'theme.ps1 --holiday' "Unexpected resolution: $halDry | $thxDry"
     }
+    $badThemeIdRejected = & {
+        . (Join-Path $RootDir 'libexec\theme\Palette.ps1')
+        try {
+            $null = ConvertTo-NormalizedTheme -Raw @{ THEME_ID = '../evil' } -OriginLabel 'test.theme' -DefaultSlug 'safe' -Source 'user'
+            return $false
+        } catch {
+            return ($_.Exception.Message -match 'invalid THEME_ID')
+        }
+    }
+    if ($badThemeIdRejected) {
+        Add-TestPass 'Palette.ps1 rejects invalid THEME_ID containing path traversal characters'
+    } else {
+        Add-TestFail 'Palette.ps1 THEME_ID validation' 'Expected ../evil THEME_ID to throw'
+    }
 } finally {
     $env:THEME_HOLIDAY_DATE = $prevDateOverride
 }
@@ -106,16 +123,102 @@ if ($updDefaultDry -notmatch 'Invoke-HeadlessNvimSync' -and
     Add-TestFail 'update-system.ps1 CLI' "Default/All/SystemOnly mismatch or badUpdExit=$badUpdExit"
 }
 
-# 4. bin/ide.ps1 + libexec/ide/*.ps1 (16 subcommands, _internal, Hooks, Launcher, NamedPipe MsgPack-RPC)
+$updLockSandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("ws-updlock-" + [guid]::NewGuid().ToString('N'))
+$updLockDir = Join-Path (Join-Path $updLockSandbox '.config') 'mise'
+New-Item -ItemType Directory -Force -Path $updLockDir | Out-Null
+try {
+    Copy-Item -LiteralPath (Join-Path $RootDir 'mise.lock') -Destination (Join-Path $updLockDir 'mise.lock') -Force
+    $pwshExeLock = (Get-Process -Id $PID).Path
+    $runUpdLock = {
+        param([string]$AllowFlag)
+        $psi = [System.Diagnostics.ProcessStartInfo]::new($pwshExeLock)
+        foreach ($a in @('-NoProfile', '-File', $updateScript, '--all', '--dry-run')) { $psi.ArgumentList.Add($a) }
+        $psi.Environment['USERPROFILE'] = $updLockSandbox
+        if ($AllowFlag) {
+            $psi.Environment['WINDOWS_SETTINGS_UPDATE_LOCK'] = $AllowFlag
+        } else {
+            [void]$psi.Environment.Remove('WINDOWS_SETTINGS_UPDATE_LOCK')
+        }
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $out = $p.StandardOutput.ReadToEnd() + "`n" + $p.StandardError.ReadToEnd()
+        $p.WaitForExit()
+        return $out
+    }
+    $lockSkipOut = & $runUpdLock ''
+    $lockAllowOut = & $runUpdLock '1'
+    if ($lockSkipOut -match "Skipping 'mise upgrade'" -and
+        $lockSkipOut -notmatch '&& mise upgrade' -and
+        $lockAllowOut -notmatch "Skipping 'mise upgrade'" -and
+        $lockAllowOut -match '&& mise upgrade') {
+        Add-TestPass 'update-system.ps1 --all guards tracked mise.lock unless WINDOWS_SETTINGS_UPDATE_LOCK=1'
+    } else {
+        Add-TestFail 'update-system.ps1 mise.lock guard' "Unexpected skip/allow output"
+    }
+} finally {
+    Remove-Item -LiteralPath $updLockSandbox -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 4. Zero-dependency Go ide.exe architecture (cmd/ide/, internal/*/, 17 subcommands, vcs, dump-keymap, Named Pipe MsgPack-RPC)
 $ideScript = Join-Path $RootDir 'bin\ide.ps1'
 $ideCmdScript = Join-Path $RootDir 'bin\ide.cmd'
-$ideLibDir = Join-Path $RootDir 'libexec\ide'
-$expectedIdeModules = @('Core.ps1', 'Rpc.ps1', 'Attention.ps1', 'Fleet.ps1', 'Modals.ps1', 'Workspace.ps1', 'Hooks.ps1', 'Launcher.ps1')
-$missingIdeMods = @($expectedIdeModules | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ideLibDir $_) -PathType Leaf) })
-if ($missingIdeMods.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $RootDir 'bin\lib'))) {
-    Add-TestPass 'libexec/ide/ modular layout valid (8 modules including Hooks.ps1 & Launcher.ps1; bin/lib removed)'
+$ideExePath = Join-Path $RootDir '.build\ide.exe'
+$goModRaw = if (Test-Path -LiteralPath (Join-Path $RootDir 'go.mod')) { Get-Content -LiteralPath (Join-Path $RootDir 'go.mod') -Raw } else { '' }
+$expectedGoPkgs = @('ansi', 'constants', 'envpath', 'fleet', 'hooks', 'keymap', 'keys', 'launcher', 'links', 'monitor', 'nvimrpc', 'shellutil', 'theme', 'tty', 'vcs', 'workspace', 'zellij')
+$missingGoPkgs = @($expectedGoPkgs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $RootDir "internal\$_") -PathType Container) })
+if ($goModRaw -match 'module github\.com/lock14/windows-settings' -and
+    $goModRaw -notmatch '(?m)^require\b' -and
+    (Test-Path -LiteralPath (Join-Path $RootDir 'revive.toml') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $RootDir 'cmd\ide\main.go') -PathType Leaf) -and
+    $missingGoPkgs.Count -eq 0 -and
+    (Test-Path -LiteralPath $ideExePath -PathType Leaf) -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir 'libexec\ide')) -and
+    -not (Test-Path -LiteralPath (Join-Path $RootDir 'bin\lib'))) {
+    Add-TestPass 'Zero-dependency Go ide.exe layout valid (cmd/ide/, 17 internal/* packages, .build/ide.exe built; libexec/ide retired)'
 } else {
-    Add-TestFail 'libexec/ide/ modules' "Missing: $($missingIdeMods -join ', ') or stale bin/lib exists"
+    Add-TestFail 'Go ide.exe architecture' "Missing pkgs: $($missingGoPkgs -join ', '), ide.exe=$(Test-Path $ideExePath), libexec/ide=$(Test-Path (Join-Path $RootDir 'libexec\ide'))"
+}
+
+$goCmd = Get-Command go.exe, go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($goCmd) {
+    $prevPathForGo = $env:Path
+    try {
+        $winlibsBin = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\BrechtSanders.WinLibs*\mingw64\bin') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($winlibsBin) { $env:Path = "$($winlibsBin.FullName);$env:Path" }
+        Push-Location -LiteralPath $RootDir
+        try {
+            $unfmt = (& gofmt -l cmd internal 2>&1) -join "`n"
+            & $goCmd.Source vet ./... *> $null
+            $vetRc = $LASTEXITCODE
+            $reviveCmd = Get-Command revive.exe, revive -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($reviveCmd) {
+                & $reviveCmd.Source -set_exit_status -config revive.toml ./... *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    Add-TestPass 'Go revive static analysis passed (revive -set_exit_status -config revive.toml)'
+                } else {
+                    Add-TestFail 'Go revive static analysis' "Exited with code $LASTEXITCODE"
+                }
+            } else {
+                Add-TestSkip -Name 'Go revive static analysis' -Tag 'revive' -Reason 'revive binary not found in PATH'
+            }
+            & $goCmd.Source test -race -shuffle=on -count=1 ./... *> $null
+            $goTestRc = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        if (-not $unfmt.Trim() -and $vetRc -eq 0 -and $goTestRc -eq 0) {
+            Add-TestPass 'Go toolchain gate passed (gofmt -l clean, go vet, go test -race -shuffle=on -count=1)'
+        } else {
+            Add-TestFail 'Go toolchain gate' "unfmt='$unfmt', vet=$vetRc, test=$goTestRc"
+        }
+    } finally {
+        $env:Path = $prevPathForGo
+    }
+} else {
+    Add-TestSkip -Name 'Go toolchain gate (gofmt, go vet, revive, go test -race)' -Tag 'go' -Reason 'go binary not found in PATH'
 }
 
 $ideDryDef = (& $ideScript --backend zellij --dry-run) -join "`n"
@@ -133,7 +236,7 @@ if ($ideDryDef -match 'ide-3pane' -and
 }
 
 $subHelpOk = $true
-foreach ($sc in @('list', 'switch', 'new', 'dir', 'agent', 'next', 'cd', 'refresh', 'quit', 'open', 'send', 'state', 'ack', 'pr', 'keys', 'monitor')) {
+foreach ($sc in @('list', 'switch', 'new', 'dir', 'agent', 'next', 'cd', 'refresh', 'quit', 'open', 'send', 'state', 'ack', 'pr', 'keys', 'monitor', 'vcs')) {
     $hOut = (& $ideScript $sc --help 2>&1) -join "`n"
     if ($LASTEXITCODE -ne 0 -or $hOut -notmatch 'Usage:\s*ide') {
         $subHelpOk = $false
@@ -143,9 +246,29 @@ foreach ($sc in @('list', 'switch', 'new', 'dir', 'agent', 'next', 'cd', 'refres
 & $ideScript _internal swap sideways 2>$null
 $badSwapExit = $LASTEXITCODE
 if ($subHelpOk -and $badSwapExit -ne 0) {
-    Add-TestPass 'All 16 ide public subcommands provide dedicated --help schemas and _internal swap validates directions'
+    Add-TestPass 'All 17 ide public subcommands (including vcs) provide dedicated --help schemas and _internal swap validates directions'
 } else {
     Add-TestFail 'ide subcommand --help / _internal swap' "subHelpOk=$subHelpOk, badSwapExit=$badSwapExit"
+}
+
+$vcsGh = (& $ideExePath vcs pr-url 'git@github.com:org/repo.git' 42 | Out-String).Trim()
+$vcsGl = (& $ideExePath vcs pr-url 'git@gitlab.com:grp/proj.git' 7 | Out-String).Trim()
+$vcsBb = (& $ideExePath vcs pr-url 'git@bitbucket.org:team/app.git' 12 | Out-String).Trim()
+$vcsGt = (& $ideExePath vcs pr-url 'https://codeberg.org/me/tool.git' 9 | Out-String).Trim()
+$vcsSumJson = (& $ideExePath vcs summary --json $RootDir | Out-String).Trim() | ConvertFrom-Json
+& $ideExePath vcs stale $RootDir *> $null
+$vcsStaleRc = $LASTEXITCODE
+$keymapDump = (& $ideExePath _internal dump-keymap | Out-String).Trim() | ConvertFrom-Json
+if ($vcsGh -eq 'https://github.com/org/repo/pull/42' -and
+    $vcsGl -eq 'https://gitlab.com/grp/proj/-/merge_requests/7' -and
+    $vcsBb -eq 'https://bitbucket.org/team/app/pull-requests/12' -and
+    $vcsGt -eq 'https://codeberg.org/me/tool/pulls/9' -and
+    $null -ne $vcsSumJson.branch_badge -and
+    $vcsStaleRc -eq 0 -and
+    $keymapDump.switcher_abort_key -eq 'alt-w') {
+    Add-TestPass 'ide vcs (5-forge pr-url, summary --json, stale) and _internal dump-keymap execute cleanly via Go ide.exe'
+} else {
+    Add-TestFail 'ide vcs / dump-keymap' "gh=$vcsGh gl=$vcsGl bb=$vcsBb gt=$vcsGt abort=$($keymapDump.switcher_abort_key)"
 }
 
 # Test ide new --dry-run + custom links.ps1 hooks + ;-delimited IDE_WORKSPACE_DIRS
@@ -200,8 +323,8 @@ try {
     $env:WS_AGY_HOOK_NO_TTY = '1'
     $cmdHookAsk = ('{"tool_name":"ask_question"}' | & cmd.exe /d /c "`"$ideCmdScript`" _internal agy-hook PreToolUse" | Out-String).Trim()
     $cmdHookStop = ('{"session_id":"test","error":null}' | & cmd.exe /d /c "`"$ideCmdScript`" _internal agy-hook Stop" | Out-String).Trim()
-    if ($cmdHookAsk -match '"decision"\s*:\s*"allow"' -and $cmdHookStop -match '"decision"') {
-        Add-TestPass 'ide.cmd _internal agy-hook handles PreToolUse (ask_question) and Stop fast paths'
+    if ($cmdHookAsk -match '"decision"\s*:\s*"allow"' -and $cmdHookStop -match '"decision"\s*:\s*"stop"') {
+        Add-TestPass 'ide.cmd _internal agy-hook handles PreToolUse (allow) and Stop (stop) fast paths'
     } else {
         Add-TestFail 'ide.cmd _internal agy-hook' "PreToolUse='$cmdHookAsk', Stop='$cmdHookStop'"
     }
@@ -237,7 +360,31 @@ try {
     try {
         $env:WS_AGENT_STATE_STDIN = '{"message":"Approve schema change?"}'
         & $ideScript state approval $mockFleetSess
+        $env:WS_AGENT_STATE_STDIN = '{"parentConversationId":"parent-1","message":"child noise"}'
+        & $ideScript state done $mockFleetSess
+        $env:WS_AGENT_STATE_STDIN = '{"isBattleMode":true,"message":"battle noise"}'
+        & $ideScript state done $mockFleetSess
         $env:WS_AGENT_STATE_STDIN = $null
+        $afterChildJson = @((& $ideScript list --json) -join "`n" | ConvertFrom-Json) | Where-Object { $_.session -eq $mockFleetSess } | Select-Object -First 1
+
+        $env:WS_AGENT_STATE_STDIN = '{"fullyIdle":false}'
+        & $ideScript state done $mockFleetSess
+        $env:WS_AGENT_STATE_STDIN = $null
+        $afterPartialJson = @((& $ideScript list --json) -join "`n" | ConvertFrom-Json) | Where-Object { $_.session -eq $mockFleetSess } | Select-Object -First 1
+
+        $env:WS_AGENT_STATE_STDIN = '{"terminationReason":"ERROR","error":"RESOURCE_EXHAUSTED: 429 rate limit"}'
+        & $ideScript state done $mockFleetSess
+        $env:WS_AGENT_STATE_STDIN = $null
+        $afterQuotaErrJson = @((& $ideScript list --json) -join "`n" | ConvertFrom-Json) | Where-Object { $_.session -eq $mockFleetSess } | Select-Object -First 1
+
+        $prLockCreated = Join-Path $prCacheDirTest "$prKey.lock"
+        [System.IO.File]::WriteAllText($prLockCreated, '')
+        $env:IDE_SKIP_CHECKTIME = '1'
+        & $ideScript state done $mockFleetSess
+        $env:IDE_SKIP_CHECKTIME = $null
+        $prAgeAfterDone = ([DateTime]::UtcNow - [System.IO.File]::GetLastWriteTimeUtc($prStateFileCreated)).TotalSeconds
+        $prLockGoneAfterDone = -not [System.IO.File]::Exists($prLockCreated)
+
         & $ideScript state quota -m 'Rate limit hit' $mockFleetSess
 
         $jsonRaw = (& $ideScript list --json) -join "`n"
@@ -245,6 +392,12 @@ try {
         $entry = $jsonArr | Where-Object { $_.session -eq $mockFleetSess } | Select-Object -First 1
     } finally {
         $mockPipeServer.Dispose()
+    }
+    if ($afterChildJson.state -eq 'ATTN' -and $afterPartialJson.state -eq 'WORKING' -and $afterQuotaErrJson.state -eq 'QUOTA' -and
+        $prAgeAfterDone -gt 60 -and $prLockGoneAfterDone) {
+        Add-TestPass 'ide state filters child/battle payloads, handles fullyIdle:false & quota errors, and marks PR cache stale on done'
+    } else {
+        Add-TestFail 'ide state hook filtering & PR stale' "child=$($afterChildJson.state), partial=$($afterPartialJson.state), quotaErr=$($afterQuotaErrJson.state), prAge=$prAgeAfterDone, lockGone=$prLockGoneAfterDone"
     }
     $expectedJsonKeys = @(
         'session', 'agent', 'state', 'state_label', 'state_ts', 'needs_attention', 'attention_ts',
@@ -285,8 +438,8 @@ try {
     $env:IDE_FORCE_BUILTIN_MONITOR = '1'
     $env:IDE_MONITOR_ONCE = '1'
     $ideMonOut = (& $ideScript monitor) -join "`n"
-    if ($ideKeysOut -match 'Alt\+n' -and $ideKeysOut -match 'Alt\+o' -and $ideMonOut -match 'System Monitor') {
-        Add-TestPass 'ide keys (including Alt+n/Alt+o) & ide monitor render cleanly'
+    if ($ideKeysOut -match 'Alt\+w' -and $ideKeysOut -match 'Alt\+Shift\+W' -and $ideKeysOut -match 'Alt\+Shift\+M' -and $ideKeysOut -match 'Alt\+Shift\+Arrows' -and $ideKeysOut -match 'Alt\+g' -and $ideKeysOut -match 'Alt\+n' -and $ideKeysOut -match 'Alt\+o' -and $ideMonOut -match 'System Monitor') {
+        Add-TestPass 'ide keys (Alt+w, Alt+Shift+W/M/Arrows, Alt+g, Alt+n/o) & ide monitor render cleanly'
     } else {
         Add-TestFail 'ide keys / monitor' 'Missing expected keybindings or System Monitor sections'
     }
@@ -348,7 +501,7 @@ try {
     Remove-Item -LiteralPath $loopLockPath, $loopPanePath -Force -ErrorAction SilentlyContinue
 }
 
-# Live .NET NamedPipeClientStream MsgPack-RPC + ide _internal open-link round-trip test against headless Neovim
+# Live Go Win32 Named Pipe MsgPack-RPC + ide _internal open-link round-trip test against headless Neovim
 $nvimApp = Get-Command nvim.exe, nvim -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($nvimApp) {
     $pipeSess = "rpctest-$PID"
@@ -374,18 +527,28 @@ if ($nvimApp) {
             Start-Sleep -Milliseconds 100
         }
         if ($ready) {
-            $rpcVal = & {
-                . (Join-Path $RootDir 'libexec\ide\Core.ps1')
-                . (Join-Path $RootDir 'libexec\ide\Rpc.ps1')
-                $rec = Build-IdeSessionRecord -SessionName $pipeSess -Root $RootDir -Workdir $RootDir -Backend 'wt'
-                $rec['pipe'] = $pipeFull
-                Save-SessionState $rec
-                Invoke-NvimNamedPipeRpc -PipePath $pipeFull -LuaCode 'return 20 + 22' -LuaArgs @()
-            }
-            if ($rpcVal -and $rpcVal.Status -eq 'ok' -and "$($rpcVal.Output)" -eq '42') {
-                Add-TestPass 'Direct .NET NamedPipeClientStream MsgPack-RPC executes Lua round-trip (<1ms, zero child spawn)'
+            $seedRpcMeta = [ordered]@{
+                session       = $pipeSess
+                root          = $RootDir
+                workdir       = $RootDir
+                prev_workdir  = ''
+                pipe          = $pipeFull
+                layout        = '3pane'
+                backend       = 'wt'
+                ai_cli        = 'agy'
+                agent_state   = 'idle'
+                agent_message = ''
+                state_ts      = 0
+                attn_ts       = 0
+                quit_error    = ''
+            } | ConvertTo-Json -Depth 4
+            [System.IO.File]::WriteAllText($rpcMetaPath, $seedRpcMeta, [System.Text.UTF8Encoding]::new($false))
+
+            $rpcOut = (& $ideExePath _internal rpc-lua $pipeFull 'return 20 + 22' | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and $rpcOut -eq '42') {
+                Add-TestPass 'Direct Go Win32 Named Pipe MsgPack-RPC executes Lua round-trip via ide.exe _internal rpc-lua'
             } else {
-                Add-TestFail 'NamedPipeClientStream MsgPack-RPC' "Unexpected RPC response: $($rpcVal | ConvertTo-Json -Compress)"
+                Add-TestFail 'Go Named Pipe MsgPack-RPC' "Exit=$LASTEXITCODE, output='$rpcOut'"
             }
 
             $env:ZELLIJ = ''
@@ -401,26 +564,16 @@ function Resolve-IdeLink {
             # 1. Cross-pane Alt+Click doc + #heading anchor into headless Neovim over NamedPipe RPC
             & $ideScript _internal open-link -- 'docs/ide-architecture.md#links-inline-images-clipboard-and-portable-shell-parity' $RootDir $pipeSess '0'
             Start-Sleep -Milliseconds 120
-            $docCheck = & {
-                . (Join-Path $RootDir 'libexec\ide\Core.ps1')
-                . (Join-Path $RootDir 'libexec\ide\Rpc.ps1')
-                Invoke-NvimNamedPipeRpc -PipePath $pipeFull -LuaCode 'return vim.api.nvim_buf_get_name(0) .. ":" .. tostring(vim.api.nvim_win_get_cursor(0)[1])' -LuaArgs @()
-            }
+            $docOutStr = (& $ideExePath _internal rpc-lua $pipeFull 'return vim.api.nvim_buf_get_name(0) .. ":" .. tostring(vim.api.nvim_win_get_cursor(0)[1])' | Out-String).Trim()
 
             # 2. Markdown [label:line](path) link into headless Neovim over NamedPipe RPC
             & $ideScript _internal open-link -- '[setup.ps1:15](setup.ps1)' $RootDir $pipeSess '0'
             Start-Sleep -Milliseconds 120
-            $mdCheck = & {
-                . (Join-Path $RootDir 'libexec\ide\Core.ps1')
-                . (Join-Path $RootDir 'libexec\ide\Rpc.ps1')
-                Invoke-NvimNamedPipeRpc -PipePath $pipeFull -LuaCode 'return vim.api.nvim_buf_get_name(0) .. ":" .. tostring(vim.api.nvim_win_get_cursor(0)[1])' -LuaArgs @()
-            }
+            $mdOutStr = (& $ideExePath _internal rpc-lua $pipeFull 'return vim.api.nvim_buf_get_name(0) .. ":" .. tostring(vim.api.nvim_win_get_cursor(0)[1])' | Out-String).Trim()
 
             # 3. Custom links.ps1 shorthand -> external URL routing
             $hookUrlOut = (& $ideScript _internal open-link -- 'b/42' $RootDir $pipeSess '0' | Out-String).Trim()
 
-            $docOutStr = if ($docCheck) { "$($docCheck.Output)" } else { '' }
-            $mdOutStr = if ($mdCheck) { "$($mdCheck.Output)" } else { '' }
             $docAnchorLine = if ($docOutStr -match ':([0-9]+)$') { [int]$Matches[1] } else { 0 }
 
             if ($docOutStr -match 'ide-architecture\.md:[0-9]+$' -and $docAnchorLine -gt 10 -and
@@ -431,7 +584,7 @@ function Resolve-IdeLink {
                 Add-TestFail 'ide _internal open-link' "doc='$docOutStr', md='$mdOutStr', hookUrl='$hookUrlOut'"
             }
         } else {
-            Add-TestFail 'NamedPipeClientStream test server' "Pipe $pipeFull did not appear within 4s"
+            Add-TestFail 'Named Pipe test server' "Pipe $pipeFull did not appear within 4s"
         }
     } finally {
         $env:IDE_LINK_RULES = $prevIdeLinkRules
@@ -445,4 +598,6 @@ function Resolve-IdeLink {
         Remove-Item -LiteralPath $rpcMetaPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $rpcStateDir -Recurse -Force -ErrorAction SilentlyContinue
     }
+} else {
+    Add-TestSkip -Name 'Live Go Named Pipe MsgPack-RPC & open-link round-trip' -Tag 'nvim' -Reason 'nvim binary not found in PATH'
 }

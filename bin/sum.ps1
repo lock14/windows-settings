@@ -27,17 +27,18 @@ function Test-NumericToken([string]$Token, [bool]$HumanMode) {
     if ($Token -match '^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$') {
         return $true
     }
-    if ($HumanMode -and $Token -match '^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([kKmMgGtTpPeE]i?[bB]?)$') {
+    if ($HumanMode -and $Token -match '^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([kKmMgGtTpPeE]i?[bB]?|[bB])$') {
         return $true
     }
     return $false
 }
 
 function ConvertTo-NumericValue([string]$Token, [bool]$HumanMode) {
-    if ($HumanMode -and $Token -match '^([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+))([kKmMgGtTpPeE])i?[bB]?$') {
+    if ($HumanMode -and $Token -match '^([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+))([kKmMgGtTpPeEbB])i?[bB]?$') {
         $baseVal = [decimal]::Parse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture)
         $unit = $Matches[2].ToUpperInvariant()
         $mult = switch ($unit) {
+            'B' { [decimal]1 }
             'K' { [decimal]1024 }
             'M' { [decimal]1048576 }
             'G' { [decimal]1073741824 }
@@ -87,6 +88,14 @@ function Format-SumNumber([decimal]$Val, [string]$Fmt, [bool]$ForceDecimal = $fa
         return ([long]$Val).ToString($inv)
     }
     return ([Math]::Truncate($Val)).ToString('0', $inv)
+}
+
+function Test-ValidSumFormat([string]$Fmt) {
+    if (-not $Fmt) { return $true }
+    if ($Fmt -cmatch '^[^%]*%[-+ #0]*[0-9]*(\.[0-9]+)?[eEfFgGdDiI][^%]*$') { return $true }
+    if ($Fmt -cmatch '^\{0(?::[A-Za-z][0-9]{0,2})?\}$') { return $true }
+    if ($Fmt -cmatch '^[A-Za-z][0-9]{0,2}$') { return $true }
+    return $false
 }
 
 $delim = ''
@@ -142,6 +151,10 @@ $restArgs = [System.Collections.Generic.List[object]]::new()
                 exit 1
             }
             $fmt = [string]$args[++$i]
+            if (-not (Test-ValidSumFormat $fmt)) {
+                [Console]::Error.WriteLine("Error: invalid format specifier (-f): $fmt")
+                exit 1
+            }
             continue ParseLoop
         }
         if ($arg.StartsWith('--')) {
@@ -192,6 +205,10 @@ $restArgs = [System.Collections.Generic.List[object]]::new()
                         $fmt = [string]$args[++$i]
                     } else {
                         [Console]::Error.WriteLine('Invalid option: -f requires an argument')
+                        exit 1
+                    }
+                    if (-not (Test-ValidSumFormat $fmt)) {
+                        [Console]::Error.WriteLine("Error: invalid format specifier (-f): $fmt")
                         exit 1
                     }
                     $cIdx = $flags.Length

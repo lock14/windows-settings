@@ -308,7 +308,7 @@ keybinds clear-defaults=true {
             }
             SwitchToMode "Normal"
         }
-        bind "S" "Shift s" { GoToNextAttention; SwitchToMode "Normal"; }
+        bind "S" "Shift s" "W" "Shift w" { GoToNextAttention; SwitchToMode "Normal"; }
         bind "(" { GoToPreviousSession; SwitchToMode "Normal"; }
         bind ")" { GoToNextSession; SwitchToMode "Normal"; }
         bind "L" "Shift l" { ToggleSession; SwitchToMode "Normal"; }
@@ -466,7 +466,7 @@ keybinds clear-defaults=true {
         bind "Alt ;" { FocusLastPane; }
 
         // Layer 2 IDE Fleet Switcher, Workspace Launcher & OSC 7501 Attention Jumping
-        bind "Alt s" {
+        bind "Alt w" {
             Run "cmd.exe" "/d" "/c" "ide.cmd" "_internal" "toggle-modal" "sessions" {
                 background true
             }
@@ -484,7 +484,7 @@ keybinds clear-defaults=true {
             }
             SwitchToMode "Normal"
         }
-        bind "Alt S" "Alt Shift s" { GoToNextAttention; SwitchToMode "Normal"; }
+        bind "Alt W" "Alt Shift w" { GoToNextAttention; SwitchToMode "Normal"; }
         bind "Alt [" { GoToPreviousSession; }
         bind "Alt ]" { GoToNextSession; }
 
@@ -503,10 +503,10 @@ keybinds clear-defaults=true {
         bind "Alt 9" { GoToTab 9; }
 
         // Layer 2 Pane Resize & Swap
-        bind "Alt Left" { Resize "Increase Left"; }
-        bind "Alt Down" { Resize "Increase Down"; }
-        bind "Alt Up" { Resize "Increase Up"; }
-        bind "Alt Right" { Resize "Increase Right"; }
+        bind "Alt Shift Left" { Resize "Increase Left"; }
+        bind "Alt Shift Down" { Resize "Increase Down"; }
+        bind "Alt Shift Up" { Resize "Increase Up"; }
+        bind "Alt Shift Right" { Resize "Increase Right"; }
         bind "Alt =" "Alt +" { Resize "Increase"; }
         bind "Alt -" { Resize "Decrease"; }
         bind "Alt H" "Alt Shift h" { MovePane "Left"; }
@@ -515,7 +515,7 @@ keybinds clear-defaults=true {
         bind "Alt L" "Alt Shift l" { MovePane "Right"; }
 
         // Layer 2 Floating Modals & Safe Workspace Quit
-        bind "Alt m" {
+        bind "Alt M" "Alt Shift m" {
             Run "cmd.exe" "/d" "/c" "ide.cmd" "_internal" "toggle-modal" "monitor" {
                 background true
             }

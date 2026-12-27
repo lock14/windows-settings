@@ -18,17 +18,24 @@ jobs:
   lint-and-hygiene:
     name: Lint and Repository Hygiene
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
 
       - name: Check Line Endings, AGENTS.md Budget, and Personal-Path Hygiene
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $crlfExts = @('.ps1', '.psm1', '.psd1', '.cmd', '.bat', '.doskey')
-          $lfExts   = @('.md', '.json', '.kdl', '.yml', '.yaml', '.toml', '.lock', '.rs', '.lua', '.scm', '.theme', '.tmTheme', '.sublime-syntax', '.gitconfig', '.conf', '.txt')
+          $lfExts   = @('.md', '.json', '.kdl', '.yml', '.yaml', '.toml', '.lock', '.go', '.rs', '.lua', '.scm', '.theme', '.tmTheme', '.sublime-syntax', '.gitconfig', '.conf', '.txt')
           $violations = [System.Collections.Generic.List[string]]::new()
 
           $agentsBytes = (Get-Item -LiteralPath './AGENTS.md').Length
@@ -36,7 +43,7 @@ jobs:
               $violations.Add("AGENTS.md exceeds 24 KB context budget ($agentsBytes bytes)")
           }
 
-          foreach ($file in (Get-ChildItem -Path . -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](\.git|tests[\\/]temp|plugin[\\/]ws-bar[\\/]target)[\\/]' })) {
+          foreach ($file in (Get-ChildItem -Path . -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](\.git|\.build|tests[\\/]temp|plugin[\\/]ws-bar[\\/]target)[\\/]' })) {
               $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
               if ($bytes.Length -eq 0) { continue }
               $text = [System.Text.Encoding]::UTF8.GetString($bytes)
@@ -45,7 +52,7 @@ jobs:
                   if (($text -replace "`r`n", "").Contains("`n")) {
                       $violations.Add("Expected CRLF only: $($file.FullName)")
                   }
-              } elseif ($lfExts -contains $file.Extension -or $file.Name -eq 'LICENSE') {
+              } elseif ($lfExts -contains $file.Extension -or $file.Name -eq 'LICENSE' -or $file.Name -eq 'go.mod') {
                   if ($text.Contains("`r`n")) {
                       $violations.Add("Expected LF only: $($file.FullName)")
                   }
@@ -63,10 +70,49 @@ jobs:
           }
           Write-Host "Hygiene: Line endings, AGENTS.md budget, and path invariants verified cleanly." -ForegroundColor Green
 
+      - name: Verify Zero-Dependency Go Lint and Build ide.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Select-String -Path './go.mod' -Pattern '^require\b' -Quiet) {
+              Write-Error 'go.mod must remain zero-dependency (no require directives).'
+              exit 1
+          }
+          if (Test-Path -LiteralPath './go.sum') {
+              Write-Error 'go.sum must not exist for a zero-dependency Go module.'
+              exit 1
+          }
+          go install github.com/mgechev/revive@v1.17.0
+          $goBin = Join-Path (go env GOPATH).Trim() 'bin'
+          $env:Path = "$goBin;$env:Path"
+          $goBin | Out-File -FilePath $env:GITHUB_PATH -Append
+
+          $unfmt = (gofmt -l cmd internal) -join "`n"
+          if ($unfmt.Trim()) {
+              Write-Error "Unformatted Go files:`n$unfmt"
+              exit 1
+          }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          revive -set_exit_status -config revive.toml ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File ./setup/modules/45-GoBins.ps1 -RepoRoot .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Verify Managed Theme Assets (--check-assets)
         shell: pwsh
         run: |
           pwsh -NoProfile -File ./bin/theme.ps1 --check-assets
+
+      - name: Run Documentation Linter (Invoke-DocLint.ps1)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./tests/lint/Invoke-DocLint.ps1
+
+      - name: Run Cross-Layer Keybind Linter (Invoke-KeybindLint.ps1)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./tests/lint/Invoke-KeybindLint.ps1
 
       - name: Install PSScriptAnalyzer
         shell: pwsh
@@ -87,10 +133,28 @@ jobs:
   test:
     name: Test Windows Settings
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Install revive and Build Native Go IDE CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go install github.com/mgechev/revive@v1.17.0
+          $goBin = Join-Path (go env GOPATH).Trim() 'bin'
+          $env:Path = "$goBin;$env:Path"
+          $goBin | Out-File -FilePath $env:GITHUB_PATH -Append
+          pwsh -NoProfile -File ./setup/modules/45-GoBins.ps1 -RepoRoot .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Oh My Posh
         shell: pwsh
@@ -133,8 +197,15 @@ jobs:
           nvim -i NONE --headless -u ./config/nvim/init.lua '+Theme dracula' '+Theme rose-pine' '+Theme solarized-dark' '+qa'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run Test Suite
+      - name: Run Go Unit Tests with Race Detector
         shell: pwsh
+        run: |
+          go test -race -shuffle=on -count=1 ./...
+
+      - name: Run Test Suite (Strict Mode)
+        shell: pwsh
+        env:
+          STRICT_TESTS: "1"
         run: |
           $null | pwsh -NoProfile -File ./tests/test_settings.ps1
 
@@ -162,13 +233,14 @@ jobs:
   wasm-plugin:
     name: Build and Test WASM Top-Bar Plugin
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache Cargo registry and WASM build artifacts
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
@@ -194,6 +266,7 @@ jobs:
   ci-gatekeeper:
     name: ci-gatekeeper
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs:
       - lint-and-hygiene
       - test

@@ -120,13 +120,28 @@ function Get-UserThemeDirList {
     return $dirs
 }
 
+function Format-SanitizedThemeMeta([string]$Value) {
+    if (-not $Value) { return '' }
+    $clean = [regex]::Replace($Value, '[\x00-\x1F\x7F]+', ' ')
+    return $clean.Trim()
+}
+
 function Write-TextUtf8NoBom([string]$Path, [string]$Content) {
     $parent = Split-Path -Parent $Path
     if ($parent -and -not [System.IO.Directory]::Exists($parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-    [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
+    $tmpPath = "$Path.tmp.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    try {
+        [System.IO.File]::WriteAllText($tmpPath, $Content, $utf8NoBom)
+        [System.IO.File]::Move($tmpPath, $Path, $true)
+    } catch {
+        if ([System.IO.File]::Exists($tmpPath)) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
 }
 
 function ConvertTo-TitleLabel([string]$Slug) {
@@ -450,6 +465,9 @@ function Read-ThemeKeyValueMap([string]$Path, [bool]$StrictLines = $true) {
                 throw "${Path}:$($idx + 1): invalid line (expected KEY=VALUE): $s"
             }
             $k = $s.Substring(0, $eqIdx).Trim()
+            if ($k -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+                throw "${Path}:$($idx + 1): invalid key name '$k'"
+            }
             $v = $s.Substring($eqIdx + 1).Trim()
         } else {
             if ($s -notmatch '^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
@@ -483,9 +501,12 @@ function ConvertTo-NormalizedTheme([hashtable]$Raw, [string]$OriginLabel, [strin
 
     $baseDefaults = if ($mode -eq 'light') { $script:SolarizedLightDefaults } else { $script:SolarizedDarkDefaults }
     $slug = $(if ($Raw.ContainsKey('THEME_ID') -and $Raw['THEME_ID'].Trim()) { $Raw['THEME_ID'] } else { $DefaultSlug }).Trim().ToLowerInvariant().Replace('_', '-')
-    $rawLabel = if ($Raw.ContainsKey('THEME_LABEL')) { $Raw['THEME_LABEL'].Trim() } else { '' }
+    if ($slug -notmatch '^[a-z0-9][a-z0-9-]*$') {
+        throw "${OriginLabel}: invalid THEME_ID '$slug' (expected lowercase letters, numbers, and hyphens)"
+    }
+    $rawLabel = if ($Raw.ContainsKey('THEME_LABEL')) { Format-SanitizedThemeMeta $Raw['THEME_LABEL'] } else { '' }
     $label = if ($rawLabel) { $rawLabel } else { ConvertTo-TitleLabel -Slug $slug }
-    $desc = $(if ($Raw.ContainsKey('THEME_DESCRIPTION') -and $Raw['THEME_DESCRIPTION'].Trim()) { $Raw['THEME_DESCRIPTION'] } else { "Custom $mode color theme ($label)" }).Trim()
+    $desc = $(if ($Raw.ContainsKey('THEME_DESCRIPTION') -and $Raw['THEME_DESCRIPTION'].Trim()) { Format-SanitizedThemeMeta $Raw['THEME_DESCRIPTION'] } else { "Custom $mode color theme ($label)" })
 
     $holidayDate = if ($Raw.ContainsKey('HOLIDAY_DATE')) { $Raw['HOLIDAY_DATE'].Trim().ToLowerInvariant() } else { '' }
     if ($holidayDate) {
@@ -520,9 +541,9 @@ function ConvertTo-NormalizedTheme([hashtable]$Raw, [string]$OriginLabel, [strin
         THEME_CATEGORY    = $category
         THEME_ORDER       = [string]$orderInt
         HOLIDAY_DATE      = $holidayDate
-        HOLIDAY_ICON      = $(if ($Raw.ContainsKey('HOLIDAY_ICON')) { $Raw['HOLIDAY_ICON'].Trim() } else { '' })
-        HOLIDAY_BADGE     = $(if ($Raw.ContainsKey('HOLIDAY_BADGE')) { $Raw['HOLIDAY_BADGE'].Trim() } else { '' })
-        HOLIDAY_BANNER    = $(if ($Raw.ContainsKey('HOLIDAY_BANNER')) { $Raw['HOLIDAY_BANNER'].Trim() } else { '' })
+        HOLIDAY_ICON      = $(if ($Raw.ContainsKey('HOLIDAY_ICON')) { Format-SanitizedThemeMeta $Raw['HOLIDAY_ICON'] } else { '' })
+        HOLIDAY_BADGE     = $(if ($Raw.ContainsKey('HOLIDAY_BADGE')) { Format-SanitizedThemeMeta $Raw['HOLIDAY_BADGE'] } else { '' })
+        HOLIDAY_BANNER    = $(if ($Raw.ContainsKey('HOLIDAY_BANNER')) { Format-SanitizedThemeMeta $Raw['HOLIDAY_BANNER'] } else { '' })
         SOURCE            = $Source
         PATH              = $OriginLabel
     }
@@ -559,9 +580,9 @@ function ConvertTo-NormalizedTheme([hashtable]$Raw, [string]$OriginLabel, [strin
     }
     $pascalSlug = $pascalParts -join '-'
     $snakeSlug = ($slug -replace '[^a-z0-9]+', '_').Trim('_')
-    $theme['BAT_THEME_NAME'] = $(if ($Raw.ContainsKey('BAT_THEME_NAME') -and $Raw['BAT_THEME_NAME'].Trim()) { $Raw['BAT_THEME_NAME'] } else { "${pascalSlug}-TrueColor" }).Trim()
-    $theme['BTOP_THEME_NAME'] = $(if ($Raw.ContainsKey('BTOP_THEME_NAME') -and $Raw['BTOP_THEME_NAME'].Trim()) { $Raw['BTOP_THEME_NAME'] } else { $snakeSlug }).Trim()
-    $theme['GHOSTTY_THEME_NAME'] = $(if ($Raw.ContainsKey('GHOSTTY_THEME_NAME') -and $Raw['GHOSTTY_THEME_NAME'].Trim()) { $Raw['GHOSTTY_THEME_NAME'] } else { ConvertTo-AsciiGhosttyName -Label $label }).Trim()
+    $theme['BAT_THEME_NAME'] = Format-SanitizedThemeMeta $(if ($Raw.ContainsKey('BAT_THEME_NAME') -and $Raw['BAT_THEME_NAME'].Trim()) { $Raw['BAT_THEME_NAME'] } else { "${pascalSlug}-TrueColor" })
+    $theme['BTOP_THEME_NAME'] = Format-SanitizedThemeMeta $(if ($Raw.ContainsKey('BTOP_THEME_NAME') -and $Raw['BTOP_THEME_NAME'].Trim()) { $Raw['BTOP_THEME_NAME'] } else { $snakeSlug })
+    $theme['GHOSTTY_THEME_NAME'] = Format-SanitizedThemeMeta $(if ($Raw.ContainsKey('GHOSTTY_THEME_NAME') -and $Raw['GHOSTTY_THEME_NAME'].Trim()) { $Raw['GHOSTTY_THEME_NAME'] } else { ConvertTo-AsciiGhosttyName -Label $label })
     return $theme
 }
 

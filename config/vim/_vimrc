@@ -10,6 +10,7 @@
 " `vim.tiny` builds load indentation and core bindings with zero E319 errors
 " and skip the +eval runtime block cleanly down to the matching outer `endif`.
 set nocompatible
+set nomodeline
 set tabstop=4
 set shiftwidth=4
 set expandtab

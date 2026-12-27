@@ -102,5 +102,5 @@ if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) {
         Add-TestFail 'Oh My Posh rendering error' $_.Exception.Message
     }
 } else {
-    Write-Host '  [SKIP] oh-my-posh not installed in current environment' -ForegroundColor DarkCyan
+    Add-TestSkip -Name 'Oh My Posh prompt rendering and live theme switch' -Tag 'omp' -Reason 'oh-my-posh binary not found in PATH'
 }

@@ -486,10 +486,10 @@ function Invoke-FzfThemePicker(
     }
 
     $sep = if ($tier -eq 'mono') { '|' } else { [string][char]0x00B7 }
-    $headerArg = if ($termCols -lt 68) {
-        "--header=Enter: apply $sep Esc: cancel"
+    $footerLabel = if ($termCols -lt 34) {
+        " Enter $sep Esc "
     } else {
-        "--header=Select a color theme (Enter: apply $sep Esc: cancel)"
+        " Enter: apply $sep Esc: cancel "
     }
 
     $fzfColorArg = switch ($tier) {
@@ -516,11 +516,13 @@ function Invoke-FzfThemePicker(
         '--no-scrollbar',
         $heightArg,
         '--border=rounded',
+        "--border-label=$footerLabel",
+        '--border-label-pos=bottom',
         '--prompt=Theme > ',
-        $headerArg,
         "--preview=$previewCmd",
         $previewWin,
-        $fzfColorArg
+        $fzfColorArg,
+        '--bind=resize:refresh-preview'
     )
     if ($activePos -gt 1 -and (Test-FzfLoadPosSupport -FzfBin $fzfBin)) {
         $fzfArgs.Add("--bind=load:pos($activePos)")

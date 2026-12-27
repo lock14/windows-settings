@@ -215,12 +215,16 @@ function Get-MarkdownLinkTargetList {
 
 $errors = [System.Collections.Generic.List[string]]::new()
 
-# 1. Check AGENTS.md < 24 KB budget & single AGENTS.md invariant
+# 1. Check AGENTS.md <= 150 lines & < 24 KB budget, single AGENTS.md, and retired llms.txt
 $agentsPath = Join-Path $RootDir 'AGENTS.md'
 if (Test-Path -LiteralPath $agentsPath) {
     $agentsLen = (Get-Item -LiteralPath $agentsPath).Length
     if ($agentsLen -ge 24576) {
         $errors.Add("AGENTS.md: size $agentsLen bytes exceeds 24 KB (24576-byte) context budget")
+    }
+    $agentsLines = ([System.IO.File]::ReadAllLines($agentsPath)).Count
+    if ($agentsLines -gt 150) {
+        $errors.Add("AGENTS.md: $agentsLines lines exceeds 150-line budget")
     }
 } else {
     $errors.Add('AGENTS.md: missing root AGENTS.md')
@@ -231,6 +235,9 @@ if (Test-Path -LiteralPath (Join-Path $RootDir 'CLAUDE.md')) {
 if (Test-Path -LiteralPath (Join-Path (Join-Path $RootDir '.agents') 'AGENTS.md')) {
     $errors.Add('.agents/AGENTS.md: forbidden duplicate agent file')
 }
+if (Test-Path -LiteralPath (Join-Path $RootDir 'llms.txt')) {
+    $errors.Add('llms.txt: retired file must remain removed')
+}
 
 $docFiles = [System.Collections.Generic.List[string]]::new()
 foreach ($rel in @(
@@ -238,7 +245,6 @@ foreach ($rel in @(
     'CONTRIBUTING.md',
     'AGENTS.md',
     'SECURITY.md',
-    'llms.txt',
     '.github\PULL_REQUEST_TEMPLATE.md',
     '.agents\rules\monospace-tui.md',
     '.agents\skills\mono-tui-design\SKILL.md',
@@ -343,7 +349,10 @@ foreach ($relDoc in $docFiles) {
         }
         if ($inFence) {
             [void]$fenceBuf.AppendLine($line)
-            if ($normRel -eq 'README.md' -and ($line.Contains([char]0x251C) -or $line.Contains([char]0x2514)) -and $line.Contains('# ')) {
+            if ($normRel -eq 'README.md' -and ($line.Contains([char]0x251C) -or $line.Contains([char]0x2514))) {
+                $errors.Add("${normRel}:${lineNum}: directory tree moved to CONTRIBUTING.md; remove from README.md")
+            }
+            if ($normRel -eq 'CONTRIBUTING.md' -and ($line.Contains([char]0x251C) -or $line.Contains([char]0x2514)) -and $line.Contains('# ')) {
                 $treeComment = ($line -split '# ', 2)[1]
                 if ($treeComment.Contains(' + ') -or $treeComment.Contains('(+ ')) {
                     $errors.Add("${normRel}:${lineNum}: directory tree comment contains '+' connector")
@@ -472,10 +481,18 @@ foreach ($relDoc in $docFiles) {
     }
 }
 
-# 2. Code-to-README synchronization checks
+# 2. Code-to-Doc synchronization checks (multi-doc Diataxis layout)
 $readmeText = $loadedDocs['README.md']
 if ($readmeText) {
-    # 2a. mise.toml [tools] vs README.md Developer toolchains table
+    $readmeLinesCount = ($readmeText -split "`n").Count
+    if ($readmeLinesCount -gt 300) {
+        $errors.Add("README.md: $readmeLinesCount lines exceeds 300-line onboarding budget")
+    }
+    $refText = if ($loadedDocs.ContainsKey('docs/reference.md')) { $loadedDocs['docs/reference.md'] } else { $readmeText }
+    $refLabel = if ($loadedDocs.ContainsKey('docs/reference.md')) { 'docs/reference.md' } else { 'README.md' }
+    $setupDocText = "$readmeText`n$refText"
+
+    # 2a. mise.toml [tools] vs docs/reference.md Developer toolchains table
     $misePath = Join-Path $RootDir 'mise.toml'
     if (Test-Path -LiteralPath $misePath) {
         $inTools = $false
@@ -487,49 +504,57 @@ if ($readmeText) {
             }
             if ($inTools -and $s.Contains('=') -and -not $s.StartsWith('#')) {
                 $toolKey = ($s -split '=', 2)[0].Trim().Trim('"').Trim("'")
-                if (-not $readmeText.Contains("| ``$toolKey`` |")) {
-                    $errors.Add("README.md: missing mise.toml tool '$toolKey' in Developer toolchains table")
+                if (-not $refText.Contains("| ``$toolKey`` |")) {
+                    $errors.Add("${refLabel}: missing mise.toml tool '$toolKey' in Developer toolchains table")
                 }
             }
         }
     }
 
-    # 2b. setup.ps1 consolidated options vs README.md
+    # 2b. setup.ps1 consolidated options vs README.md / docs/reference.md
     foreach ($setupOpt in @('-User', '-SystemOnly', '-UseDSC', '-Uninstall', '-Gui', '-Theme', '-Skip', '-DryRun', '-Help')) {
-        if ($readmeText -notmatch [regex]::Escape($setupOpt)) {
-            $errors.Add("README.md: missing setup.ps1 option '$setupOpt'")
+        if ($setupDocText -notmatch [regex]::Escape($setupOpt)) {
+            $errors.Add("${refLabel}: missing setup.ps1 option '$setupOpt'")
         }
     }
 
-    # 2c. ide 16 subcommands vs README.md Standalone utilities table
-    $standaloneSec = if ($readmeText.Contains('## Standalone utilities')) { ($readmeText -split '## Standalone utilities', 2)[1] } else { $readmeText }
+    # 2c. ide 17 subcommands vs docs/reference.md Standalone utilities table
+    $standaloneSec = if ($refText.Contains('## Standalone utilities')) { ($refText -split '## Standalone utilities', 2)[1] } else { $refText }
     $ideRowMatch = [regex]::Match($standaloneSec, '(?m)^\|\s*`ide`\s*\|.*$')
     $ideRow = if ($ideRowMatch.Success) { $ideRowMatch.Value } else { '' }
-    foreach ($subcmd in @('list', 'switch', 'new', 'dir', 'agent', 'next', 'cd', 'refresh', 'quit', 'open', 'send', 'state', 'ack', 'pr', 'keys', 'monitor')) {
+    foreach ($subcmd in @('list', 'switch', 'new', 'dir', 'agent', 'next', 'cd', 'refresh', 'quit', 'open', 'send', 'state', 'ack', 'pr', 'keys', 'monitor', 'vcs')) {
         if ($ideRow -notmatch "\b$([regex]::Escape($subcmd))\b") {
-            $errors.Add("README.md: ide subcommand '$subcmd' missing from Standalone utilities table")
+            $errors.Add("${refLabel}: ide subcommand '$subcmd' missing from Standalone utilities table")
         }
     }
 
-    # 2d. theme & update-system key options vs README.md Standalone utilities table
+    # 2d. theme & update-system key options vs docs/reference.md Standalone utilities table
     $themeRowMatch = [regex]::Match($standaloneSec, '(?m)^\|\s*`theme`\s*\|.*$')
     $themeRow = if ($themeRowMatch.Success) { $themeRowMatch.Value } else { '' }
     foreach ($tFlag in @('--list', '--plain', '--current', '--set', '--holiday', '--preview', '--create', '--sync-assets', '--check-assets', '--dry-run')) {
         if ($themeRow -notmatch [regex]::Escape($tFlag)) {
-            $errors.Add("README.md: theme option '$tFlag' missing from Standalone utilities table")
+            $errors.Add("${refLabel}: theme option '$tFlag' missing from Standalone utilities table")
         }
     }
     $updRowMatch = [regex]::Match($standaloneSec, '(?m)^\|\s*`update-system`\s*\|.*$')
     $updRow = if ($updRowMatch.Success) { $updRowMatch.Value } else { '' }
     foreach ($uFlag in @('--all', '--system-only', '--skip', '--interactive', '--dry-run')) {
         if ($updRow -notmatch [regex]::Escape($uFlag)) {
-            $errors.Add("README.md: update-system option '$uFlag' missing from Standalone utilities table")
+            $errors.Add("${refLabel}: update-system option '$uFlag' missing from Standalone utilities table")
         }
     }
 
-    # 2e. Keybindings dual representation (both prose and reference table)
-    $readmeTableLines = (($readmeText -split "`n") | Where-Object { $_.Trim().StartsWith('|') }) -join "`n"
-    $readmeProseLines = (($readmeText -split "`n") | Where-Object { -not $_.Trim().StartsWith('|') }) -join "`n"
+    # 2e. Keybindings dual representation (multi-doc prose and reference table)
+    $proseParts = [System.Collections.Generic.List[string]]::new()
+    foreach ($pk in @('README.md', 'docs/ide-guide.md', 'docs/customization.md')) {
+        if ($loadedDocs.ContainsKey($pk)) { $proseParts.Add($loadedDocs[$pk]) }
+    }
+    $tableParts = [System.Collections.Generic.List[string]]::new()
+    foreach ($tk in @('docs/reference.md', 'README.md')) {
+        if ($loadedDocs.ContainsKey($tk)) { $tableParts.Add($loadedDocs[$tk]) }
+    }
+    $docProseLines = (@($proseParts | ForEach-Object { $_ -split "`n" } | Where-Object { -not $_.Trim().StartsWith('|') })) -join "`n"
+    $docTableLines = (@($tableParts | ForEach-Object { $_ -split "`n" } | Where-Object { $_.Trim().StartsWith('|') })) -join "`n"
     $requiredDualKeys = @(
         'Space w', 'Space h', 'Space e', 'Space E', 'Space m',
         'Space ff', 'Space fg', 'Space fb', 'Space gs',
@@ -538,84 +563,45 @@ if ($readmeText) {
         'Space t', 'Space s', 'Space n', 'Space o', 'Space q', 'Space ?', 'Space cd',
         'Space jo', 'Space jv', 'Space jc', 'Space jm',
         'gd', 'gr', 'K', 'gx', 'Home', 'H', 'L',
-        'Alt+h/j/k/l', 'Alt+Shift+H/J/K/L', 'Alt+a', 'Alt+e', 'Alt+t',
+        'Alt+h/j/k/l', 'Alt+Shift+H/J/K/L', 'Alt+a', 'Alt+e', 'Alt+t', 'Alt+w', 'Alt+g',
         'Alt+n', 'Alt+o', 'Alt+u', 'Alt+Shift+A', 'Alt+Shift+E', 'Alt+Shift+T',
-        'Alt+Shift+S', 'Alt+z', 'Alt+m', 'Alt+q', 'Alt+?', 'F1', 'F5',
+        'Alt+Shift+W', 'Alt+Shift+M', 'Alt+z', 'Alt+q', 'Alt+?', 'F1', 'F5',
         'Ctrl+b r', 'Ctrl+b d', 'Ctrl+b v', 'Ctrl+b s', 'Ctrl+b S'
     )
     foreach ($key in $requiredDualKeys) {
-        if (-not $readmeProseLines.Contains($key)) {
-            $errors.Add("README.md: keybinding '$key' missing from conceptual prose")
+        if (-not $docProseLines.Contains($key)) {
+            $errors.Add("user guides: keybinding '$key' missing from conceptual prose")
         }
-        if (-not $readmeTableLines.Contains($key)) {
-            $errors.Add("README.md: keybinding '$key' missing from reference table")
+        if (-not $docTableLines.Contains($key)) {
+            $errors.Add("${refLabel}: keybinding '$key' missing from reference table")
         }
     }
 }
 
-# 3. Verify .agents/rules/monospace-tui.md [OVERRIDE] / [WAIVE] verbatim Original quotes
-$tuiRulePath = Join-Path $RootDir '.agents\rules\monospace-tui.md'
-if (Test-Path -LiteralPath $tuiRulePath) {
-    $refDir = Join-Path $RootDir '.agents\skills\mono-tui-design\references'
-    $refParts = [System.Collections.Generic.List[string]]::new()
-    foreach ($refName in @('standard.md', 'rendering.md', 'patterns.md')) {
-        $rp = Join-Path $refDir $refName
-        if (-not (Test-Path -LiteralPath $rp)) {
-            $errors.Add(".agents/rules/monospace-tui.md: missing required reference file '$refName'")
-        } else {
-            $refParts.Add([System.IO.File]::ReadAllText($rp))
+# 3. Verify self-contained .agents/ rules/skills and zero stale legacy references
+$legacyRefsDir = Join-Path $RootDir '.agents\skills\mono-tui-design\references'
+if (Test-Path -LiteralPath $legacyRefsDir) {
+    $errors.Add('.agents/skills/mono-tui-design/references: vendored references directory must remain removed')
+}
+foreach ($agentRel in @(
+    '.agents/rules/monospace-tui.md',
+    '.agents/skills/mono-tui-design/SKILL.md',
+    '.agents/skills/mono-tui-audit/SKILL.md'
+)) {
+    if (-not $loadedDocs.ContainsKey($agentRel)) { continue }
+    $atxt = $loadedDocs[$agentRel]
+    foreach ($staleRef in @('references/standard.md', 'references/rendering.md', 'references/patterns.md')) {
+        if ($atxt.Contains($staleRef)) {
+            $errors.Add("${agentRel}: stale reference to removed '$staleRef'")
         }
     }
-    $refCorpus = $refParts -join "`n"
-    $ovrLines = [System.IO.File]::ReadAllText($tuiRulePath) -split "`n"
-    $curH = ''
-    $curHLine = 0
-    $curHasOrig = $false
-    $ovrCount = 0
-
-    for ($idx = 0; $idx -lt $ovrLines.Count; $idx++) {
-        $lineNo = $idx + 1
-        $otrim = $ovrLines[$idx].Trim()
-        if ($otrim.StartsWith('### ')) {
-            if (($curH.StartsWith('[OVERRIDE]') -or $curH.StartsWith('[WAIVE]')) -and -not $curHasOrig) {
-                $errors.Add(".agents/rules/monospace-tui.md:${curHLine} ($curH): missing **Original**: quote")
-            }
-            $curH = $otrim.Substring(4).Trim()
-            $curHLine = $lineNo
-            $curHasOrig = $false
-            if ($curH.StartsWith('[OVERRIDE]') -or $curH.StartsWith('[WAIVE]')) { $ovrCount++ }
-            continue
+}
+foreach ($docKey in $loadedDocs.Keys) {
+    $dtxt = $loadedDocs[$docKey]
+    foreach ($staleToken in @('llms.txt', 'libexec/ide/', 'NamedPipeClientStream')) {
+        if ($dtxt.Contains($staleToken)) {
+            $errors.Add("${docKey}: stale reference to retired '$staleToken'")
         }
-        if ($otrim.StartsWith('## ')) {
-            if (($curH.StartsWith('[OVERRIDE]') -or $curH.StartsWith('[WAIVE]')) -and -not $curHasOrig) {
-                $errors.Add(".agents/rules/monospace-tui.md:${curHLine} ($curH): missing **Original**: quote")
-            }
-            $curH = ''
-            $curHLine = 0
-            $curHasOrig = $false
-            continue
-        }
-        $bbody = $otrim.TrimStart('*', '-').Trim()
-        $quoted = $null
-        if ($bbody.StartsWith('**Original**: ')) {
-            $quoted = $bbody.Substring('**Original**: '.Length).Trim()
-        } elseif ($bbody.StartsWith('**Original:** ')) {
-            $quoted = $bbody.Substring('**Original:** '.Length).Trim()
-        }
-        if ($null -ne $quoted) {
-            $curHasOrig = $true
-            if ($quoted -eq '') {
-                $errors.Add(".agents/rules/monospace-tui.md:${lineNo} ($curH): empty Original field")
-            } elseif ($refCorpus -ne '' -and -not $refCorpus.Contains($quoted)) {
-                $errors.Add(".agents/rules/monospace-tui.md:${lineNo} ($curH): Original text not found verbatim in mono-tui references: $quoted")
-            }
-        }
-    }
-    if (($curH.StartsWith('[OVERRIDE]') -or $curH.StartsWith('[WAIVE]')) -and -not $curHasOrig) {
-        $errors.Add(".agents/rules/monospace-tui.md:${curHLine} ($curH): missing **Original**: quote")
-    }
-    if ($ovrCount -eq 0) {
-        $errors.Add('.agents/rules/monospace-tui.md: expected at least one ### [OVERRIDE] or ### [WAIVE] heading')
     }
 }
 

@@ -4,7 +4,7 @@
 Write-Host "`n[1/8] Checking PowerShell Scripts & Module Syntax..." -ForegroundColor Yellow
 
 $psFiles = Get-ChildItem -Path $RootDir -Recurse -Include '*.ps1', '*.psm1', '*.psd1' |
-    Where-Object { $_.FullName -notmatch '[\\/](\.git|tests[\\/]temp|plugin[\\/]ws-bar[\\/]target)[\\/]' }
+    Where-Object { $_.FullName -notmatch '[\\/](\.git|\.build|tests[\\/]temp|plugin[\\/]ws-bar[\\/]target)[\\/]' }
 
 foreach ($file in $psFiles) {
     $parseErrors = $null
