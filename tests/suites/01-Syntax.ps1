@@ -18,3 +18,17 @@ foreach ($file in $psFiles) {
         Add-TestFail "Syntax invalid: $relName" $msg
     }
 }
+
+$pssaCmd = Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue
+if ($pssaCmd) {
+    $pssaSettings = Join-Path $RootDir 'PSScriptAnalyzerSettings.psd1'
+    $pssaResults = @(Invoke-ScriptAnalyzer -Path $RootDir -Recurse -Settings $pssaSettings)
+    if ($pssaResults.Count -eq 0) {
+        Add-TestPass 'PSScriptAnalyzer passed with zero errors or warnings'
+    } else {
+        $pssaSummary = ($pssaResults | ForEach-Object { "$($_.ScriptName):$($_.Line) [$($_.RuleName)] $($_.Message)" }) -join '; '
+        Add-TestFail 'PSScriptAnalyzer static analysis' $pssaSummary
+    }
+} else {
+    Add-TestSkip -Name 'PSScriptAnalyzer static analysis' -Tag 'pssa' -Reason 'PSScriptAnalyzer module not installed'
+}

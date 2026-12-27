@@ -285,6 +285,9 @@ func encodeArrayHeader(n int) []byte {
 		binary.BigEndian.PutUint16(hdr[1:], uint16(n))
 		return hdr[:]
 	}
+	if n < 0 || uint64(n) > math.MaxUint32 {
+		panic("msgpack array length out of uint32 range")
+	}
 	var hdr [5]byte
 	hdr[0] = 0xDD
 	binary.BigEndian.PutUint32(hdr[1:], uint32(n))

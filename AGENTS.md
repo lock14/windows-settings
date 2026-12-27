@@ -34,6 +34,7 @@ Any AI agent modifying this repository must follow the invariants below and cons
 | Never | No root `Ctrl+hjkl` steals, tray daemons, or remapped `:q` | Keep `Ctrl+hjkl` internal to Neovim splits (`Alt+hjkl` universal), keep Zellij attention in-terminal (`tray_icon false`, `desktop_notifications` disabled, `track_commands false`, `attention_muted=true` on `Editor`, `zellij terminal --standalone` for `--desktop`), drive AI state via `ide state` and `ide ack` (`setup/modules/75-AiHooks.ps1`), and never remap `:q`, `:wq`, `:qa`, or `:wqa`. |
 | Never | No duplicate agent files, scratch clutter, or unescaped backticks | Keep a single root `AGENTS.md` (<=150 lines, <24 KB; no `CLAUDE.md`, `.agents/AGENTS.md`, or retired LLM index file). Never commit `target/`, `*.wasm`, `.build/`, or `.bak*`. Never pass Markdown backticks inside `"..."` in PowerShell; use `--body-file`, `git commit -F`, or `@' ... '@`. |
 | Always | Dual-execution binaries and standalone `_vimrc` and `autorun.cmd` parity | Every `bin/` tool ships `<name>.ps1` paired with `<name>.cmd` (7 executables, 0 subdirectories). Keep `config/vim/_vimrc` zero-dependency (22 themes) and keep `config/cmd/{autorun.cmd,macros.doskey}` in parity. |
+| Always | Close every CI gap in local verification | Whenever CI, CodeQL, or a security scan catches an issue missed locally, add a deterministic test or linter rule covering that failure class before merging. |
 
 ## 2. Component matrix and associated test suites
 
