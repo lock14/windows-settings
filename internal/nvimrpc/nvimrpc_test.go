@@ -50,6 +50,28 @@ func TestParseEditorCLIArgs(t *testing.T) {
 	}
 }
 
+func TestMarshalEditorBatchPayloadNonNullSlices(t *testing.T) {
+	raw, err := marshalEditorBatchPayload(`C:\repo`, false, EditorBatch{
+		CanRouteRPC: true,
+		FileTargets: []FileTarget{{Path: `C:\repo\README.md`, Line: 1}},
+		ExCmds:      nil,
+	}, "#intro")
+	if err != nil {
+		t.Fatalf("marshalEditorBatchPayload error: %v", err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"cmds":[]`) {
+		t.Fatalf("expected empty cmds array in JSON, got %s", s)
+	}
+	if strings.Contains(s, `"cmds":null`) || strings.Contains(s, `"files":null`) {
+		t.Fatalf("unexpected null array in JSON: %s", s)
+	}
+	if !strings.Contains(batchOpenLua, `type(p.cmds) == "table"`) ||
+		!strings.Contains(batchOpenLua, `type(p.files) == "table"`) {
+		t.Fatal("batchOpenLua must guard p.cmds and p.files against vim.NIL")
+	}
+}
+
 func BenchmarkMsgPackDecode(b *testing.B) {
 	var buf bytes.Buffer
 	encodeValue(&buf, []any{1, 1, nil, map[string]any{"ok": true, "line": 42, "buf": "main.go"}})

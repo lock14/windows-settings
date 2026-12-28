@@ -246,8 +246,9 @@ vim.schedule(function()
     end
     pcall(vim.cmd, "silent! checktime")
     local gl = tonumber(p.line) or 0
-    for _, it in ipairs(p.files or {}) do
-        if type(it.path) == "string" and it.path ~= "" then
+    local files = type(p.files) == "table" and p.files or {}
+    for _, it in ipairs(files) do
+        if type(it) == "table" and type(it.path) == "string" and it.path ~= "" then
             pcall(vim.cmd, "silent! normal! m'")
             vim.cmd("silent! keepjumps edit " .. vim.fn.fnameescape(it.path))
             local fl = tonumber(it.line) or 0
@@ -266,28 +267,41 @@ vim.schedule(function()
             end
         end
     end
-    for _, ex in ipairs(p.cmds or {}) do
+    local cmds = type(p.cmds) == "table" and p.cmds or {}
+    for _, ex in ipairs(cmds) do
         if type(ex) == "string" and ex ~= "" then pcall(vim.cmd, ex) end
     end
-    if gl > 0 or #(p.cmds or {}) > 0 then pcall(vim.cmd, "silent! normal! zz") end
+    if gl > 0 or #cmds > 0 then pcall(vim.cmd, "silent! normal! zz") end
 end)
 return "OK"
 `
+
+func marshalEditorBatchPayload(healDir string, syncCwd bool, batch EditorBatch, anchorSlug string) ([]byte, error) {
+	files := batch.FileTargets
+	if files == nil {
+		files = []FileTarget{}
+	}
+	cmds := batch.ExCmds
+	if cmds == nil {
+		cmds = []string{}
+	}
+	payload := map[string]any{
+		"workdir":  healDir,
+		"sync_cwd": syncCwd,
+		"files":    files,
+		"line":     batch.GlobalLine,
+		"anchor":   strings.TrimPrefix(strings.TrimSpace(anchorSlug), "#"),
+		"cmds":     cmds,
+	}
+	return json.Marshal(payload)
+}
 
 // SendEditorBatch dispatches a file-open batch payload to a live Neovim Named Pipe server.
 func SendEditorBatch(pipePath, healDir string, syncCwd bool, batch EditorBatch, anchorSlug string) bool {
 	if !IsPipeLive(pipePath) || len(batch.FileTargets) == 0 {
 		return false
 	}
-	payload := map[string]any{
-		"workdir":  healDir,
-		"sync_cwd": syncCwd,
-		"files":    batch.FileTargets,
-		"line":     batch.GlobalLine,
-		"anchor":   strings.TrimPrefix(strings.TrimSpace(anchorSlug), "#"),
-		"cmds":     batch.ExCmds,
-	}
-	rawJSON, err := json.Marshal(payload)
+	rawJSON, err := marshalEditorBatchPayload(healDir, syncCwd, batch, anchorSlug)
 	if err != nil {
 		return false
 	}
