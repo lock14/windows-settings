@@ -663,6 +663,8 @@ function Initialize-WsPSReadLine {
         Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete -ErrorAction SilentlyContinue
         Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward -ErrorAction SilentlyContinue
         Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward -ErrorAction SilentlyContinue
+        Set-PSReadLineKeyHandler -Chord 'Alt+c' -Function Copy -ErrorAction SilentlyContinue
+        Set-PSReadLineKeyHandler -Chord 'Alt+v' -Function Paste -ErrorAction SilentlyContinue
 
         # Interactive FZF History Search (Ctrl+R)
         Set-PSReadLineKeyHandler -Chord 'Ctrl+r' -ScriptBlock {

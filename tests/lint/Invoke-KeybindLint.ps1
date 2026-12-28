@@ -156,7 +156,7 @@ if (Test-Path -LiteralPath $zellijCfgPath -PathType Leaf) {
         'Alt h', 'Alt j', 'Alt k', 'Alt l',
         'Alt w', 'Alt W', 'Alt Shift w',
         'Alt M', 'Alt Shift m',
-        'Alt n', 'Alt o', 'Alt u',
+        'Alt n', 'Alt o', 'Alt u', 'Alt c', 'Alt v',
         'Alt ?', 'F1',
         'Alt q', 'Alt Q',
         'Alt Shift Left', 'Alt Shift Down', 'Alt Shift Up', 'Alt Shift Right',
@@ -229,7 +229,7 @@ if (Test-Path -LiteralPath $renderRsPath -PathType Leaf) {
 }
 
 # 5. Windows Terminal pass-through parity
-$forbiddenWtKeys = @('alt+h', 'alt+j', 'alt+k', 'alt+l', 'alt+w', 'alt+z', 'alt+n', 'alt+o', 'alt+a', 'alt+e', 'alt+t', 'alt+m', 'alt+q')
+$forbiddenWtKeys = @('ctrl+c', 'ctrl+v', 'alt+h', 'alt+j', 'alt+k', 'alt+l', 'alt+w', 'alt+z', 'alt+n', 'alt+o', 'alt+a', 'alt+e', 'alt+t', 'alt+m', 'alt+q')
 foreach ($wtRel in @('config\terminal\settings.json', 'config\terminal\windows-settings.json')) {
     $wtFull = Join-Path $RootDir $wtRel
     if (-not (Test-Path -LiteralPath $wtFull -PathType Leaf)) { continue }

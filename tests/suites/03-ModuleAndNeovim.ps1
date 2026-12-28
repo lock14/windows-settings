@@ -58,6 +58,14 @@ if ($env:GOPATH -and $env:GOCACHE -and $env:ELAN_HOME -and
     Add-TestFail 'Module environment exports' "GOPATH=$env:GOPATH, ELAN_HOME=$env:ELAN_HOME, JQ=$env:JQ_COLORS, FZF=$env:FZF_DEFAULT_OPTS"
 }
 
+$psm1Raw = Get-Content -LiteralPath (Join-Path $RootDir 'module\WindowsSettings.psm1') -Raw
+if ($psm1Raw -match "Set-PSReadLineKeyHandler -Chord 'Alt\+c' -Function Copy" -and
+    $psm1Raw -match "Set-PSReadLineKeyHandler -Chord 'Alt\+v' -Function Paste") {
+    Add-TestPass 'WindowsSettings.psm1 binds PSReadLine Alt+c (Copy) and Alt+v (Paste)'
+} else {
+    Add-TestFail 'WindowsSettings.psm1 PSReadLine clipboard bindings' 'Missing Alt+c Copy or Alt+v Paste key handler'
+}
+
 # Verify v() RPC routing & --listen Editor socket recovery via Go ide.exe
 $devRaw = Get-Content -LiteralPath (Join-Path $RootDir 'module\Developer.ps1') -Raw
 $pipeWinPath = Join-Path $RootDir 'internal\nvimrpc\pipe_windows.go'

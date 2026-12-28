@@ -18,6 +18,13 @@ use roles::{
     RoleStrip,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusInputMode {
+    Editor,
+    NativePasteAi,
+    Standard,
+}
+
 #[derive(Default)]
 struct State {
     mode_info: ModeInfo,
@@ -29,7 +36,8 @@ struct State {
     current_role: Option<IdeRole>,
     last_acked_ai: Option<(u32, AttentionStatus)>,
     highlighted_panes: BTreeMap<u32, bool>,
-    alt_click_editor_passthrough: Option<bool>,
+    focus_input_mode: Option<FocusInputMode>,
+    in_ssh: bool,
     pane_cwds: BTreeMap<u32, String>,
     last_regions: Vec<HitRegion>,
     theme_slug: String,
@@ -100,32 +108,89 @@ fn encode_pwsh_utf16le_base64(script: &str) -> String {
     out
 }
 
-fn is_editor_pane_focused(panes: &[PaneInfo], strip: &RoleStrip, floating_visible: bool) -> bool {
-    let editor_id = strip.editor.as_ref().map(|e| e.pane_id);
-    panes
-        .iter()
-        .filter(|p| {
-            !p.is_plugin
-                && !p.exited
-                && p.is_selectable
-                && p.is_focused
-                && p.is_floating == floating_visible
-        })
-        .any(|p| {
-            (!p.is_floating && editor_id == Some(p.id))
-                || p.title.trim().eq_ignore_ascii_case("nvim")
-                || p.title.trim().eq_ignore_ascii_case("vim")
-        })
+fn focused_terminal_pane(panes: &[PaneInfo], floating_visible: bool) -> Option<&PaneInfo> {
+    panes.iter().find(|p| {
+        !p.is_plugin
+            && !p.exited
+            && p.is_selectable
+            && p.is_focused
+            && p.is_floating == floating_visible
+    })
 }
 
-fn mousebinds_kdl_for_editor_focus(editor_focused: bool) -> String {
-    let alt_left = if editor_focused {
-        "Click"
-    } else {
-        "GroupToggle"
+fn is_shell_fallback_ai_title(title: &str) -> bool {
+    let lower = title.trim().to_ascii_lowercase();
+    lower.contains("ai (shell)") || lower.contains("[ai: shell]")
+}
+
+fn is_native_paste_ai_pane(pane: &PaneInfo, strip: &RoleStrip, in_ssh: bool) -> bool {
+    if in_ssh || pane.is_floating || is_shell_fallback_ai_title(&pane.title) {
+        return false;
+    }
+    if strip
+        .ai
+        .as_ref()
+        .is_some_and(|a| a.pane_id == pane.id && a.label == "agy")
+    {
+        return true;
+    }
+    let lower = pane.title.trim().to_ascii_lowercase();
+    lower == "agy"
+        || lower == "antigravity"
+        || lower.starts_with("agy ")
+        || lower.starts_with("agy:")
+        || lower.contains("ai (agy)")
+        || lower.contains("[ai: agy]")
+}
+
+fn is_ai_cli_pane(pane: &PaneInfo, strip: &RoleStrip) -> bool {
+    !pane.is_floating
+        && !is_shell_fallback_ai_title(&pane.title)
+        && strip.ai.as_ref().is_some_and(|a| a.pane_id == pane.id)
+}
+
+fn classify_focus_input_mode(
+    panes: &[PaneInfo],
+    strip: &RoleStrip,
+    floating_visible: bool,
+    in_ssh: bool,
+) -> FocusInputMode {
+    let Some(pane) = focused_terminal_pane(panes, floating_visible) else {
+        return FocusInputMode::Standard;
+    };
+    let editor_id = strip.editor.as_ref().map(|e| e.pane_id);
+    if (!pane.is_floating && editor_id == Some(pane.id))
+        || pane.title.trim().eq_ignore_ascii_case("nvim")
+        || pane.title.trim().eq_ignore_ascii_case("vim")
+    {
+        return FocusInputMode::Editor;
+    }
+    if is_native_paste_ai_pane(pane, strip, in_ssh) {
+        return FocusInputMode::NativePasteAi;
+    }
+    FocusInputMode::Standard
+}
+
+fn focus_bindings_kdl(mode: FocusInputMode) -> String {
+    let (alt_left, middle, alt_v_line) = match mode {
+        FocusInputMode::Editor => (
+            "Click",
+            "PassToApp;",
+            "        unbind \"Alt v\"",
+        ),
+        FocusInputMode::NativePasteAi => (
+            "GroupToggle",
+            "MessagePlugin { name \"ws-ide-clipboard\"; payload \"paste:mouse\"; };",
+            "        unbind \"Alt v\"",
+        ),
+        FocusInputMode::Standard => (
+            "GroupToggle",
+            "MessagePlugin { name \"ws-ide-clipboard\"; payload \"paste:mouse\"; };",
+            "        bind \"Alt v\" { MessagePlugin { name \"ws-ide-clipboard\"; payload \"paste:key\"; }; }",
+        ),
     };
     format!(
-        "mouse_click_through false\nmousebinds {{\n    shared {{\n        bind \"Alt Left\" on=\"content\" {{ {alt_left}; }}\n        bind \"Ctrl Left\" on=\"content\" {{ Click; }}\n        bind \"Alt Right\" on=\"content\" {{ PassToApp; }}\n    }}\n}}\n"
+        "mouse_click_through false\nmousebinds {{\n    shared {{\n        bind \"Alt Left\" on=\"content\" {{ {alt_left}; }}\n        bind \"Ctrl Left\" on=\"content\" {{ Click; }}\n        bind \"Alt Right\" on=\"content\" {{ PassToApp; }}\n        bind \"Middle\" on=\"content\" {{ {middle} }}\n    }}\n}}\nkeybinds {{\n    normal {{\n{alt_v_line}\n    }}\n}}\n"
     )
 }
 
@@ -211,6 +276,9 @@ fn apply_kv_state_updates(
 impl State {
     fn sync_session_env(&mut self) {
         let env = get_session_environment_variables();
+        self.in_ssh = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|k| {
+            env.get(*k).is_some_and(|v| !v.trim().is_empty())
+        });
         if self.theme_slug.is_empty() {
             if let Some(t) = env
                 .get("WINDOWS_SETTINGS_THEME")
@@ -502,7 +570,7 @@ impl State {
         self.pane_cwds.retain(|id, _| live_set.contains(id));
     }
 
-    fn sync_alt_click_mousebinds(&mut self, strip: &RoleStrip) {
+    fn sync_focus_bindings(&mut self, strip: &RoleStrip) {
         let tab_pos = self.active_tab_position();
         let panes = self
             .panes
@@ -510,11 +578,58 @@ impl State {
             .get(&tab_pos)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let editor_focused = is_editor_pane_focused(panes, strip, self.are_floating_visible());
-        if self.alt_click_editor_passthrough != Some(editor_focused) {
-            self.alt_click_editor_passthrough = Some(editor_focused);
-            reconfigure(mousebinds_kdl_for_editor_focus(editor_focused), false);
+        let mode = classify_focus_input_mode(
+            panes,
+            strip,
+            self.are_floating_visible(),
+            self.in_ssh,
+        );
+        if self.focus_input_mode != Some(mode) {
+            self.focus_input_mode = Some(mode);
+            reconfigure(focus_bindings_kdl(mode), false);
         }
+    }
+
+    fn handle_clipboard_paste(&self, from_keyboard: bool) {
+        let tab_pos = self.active_tab_position();
+        let panes = self
+            .panes
+            .panes
+            .get(&tab_pos)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let strip = self.compute_roles();
+        let floating_visible = self.are_floating_visible();
+        let Some(focused) = focused_terminal_pane(panes, floating_visible) else {
+            return;
+        };
+        let mode = classify_focus_input_mode(panes, &strip, floating_visible, self.in_ssh);
+        if from_keyboard && matches!(mode, FocusInputMode::Editor | FocusInputMode::NativePasteAi) {
+            write_to_pane_id(vec![0x1b, b'v'], PaneId::Terminal(focused.id));
+            return;
+        }
+        if !from_keyboard && mode == FocusInputMode::Editor {
+            return;
+        }
+        let pane_tok = format!("terminal_{}", focused.id);
+        let mut args = vec![
+            "/d".to_owned(),
+            "/c".to_owned(),
+            "ide.cmd".to_owned(),
+            "_internal".to_owned(),
+            "paste".to_owned(),
+            "--pane-id".to_owned(),
+            pane_tok,
+        ];
+        if let Some(sess) = self.current_session_name() {
+            args.push("--session".to_owned());
+            args.push(sess);
+        }
+        if from_keyboard && is_ai_cli_pane(focused, &strip) {
+            args.push("--fallback-alt-v".to_owned());
+        }
+        let cmd = CommandToRun::new_with_args("cmd.exe", args);
+        let _ = open_command_pane_background(cmd, BTreeMap::new());
     }
 
     fn dispatch_highlighted_link_click(&self, pane_id: u32, matched_string: &str) {
@@ -639,7 +754,7 @@ impl ZellijPlugin for State {
                 self.sync_session_env();
                 let strip = self.compute_roles();
                 self.sync_pane_link_highlights(&strip);
-                self.sync_alt_click_mousebinds(&strip);
+                self.sync_focus_bindings(&strip);
                 true
             }
             Event::ModeUpdate(mode_info) => {
@@ -654,7 +769,7 @@ impl ZellijPlugin for State {
                 self.tabs = tabs;
                 let strip = self.compute_roles();
                 self.sync_pane_link_highlights(&strip);
-                self.sync_alt_click_mousebinds(&strip);
+                self.sync_focus_bindings(&strip);
                 changed
             }
             Event::PaneUpdate(manifest) => {
@@ -664,7 +779,7 @@ impl ZellijPlugin for State {
                 self.record_focus_transition(&strip);
                 self.maybe_auto_ack_focused_ai(&strip);
                 self.sync_pane_link_highlights(&strip);
-                self.sync_alt_click_mousebinds(&strip);
+                self.sync_focus_bindings(&strip);
                 changed
             }
             Event::CwdChanged(PaneId::Terminal(pane_id), cwd_path, _) => {
@@ -739,6 +854,20 @@ impl ZellijPlugin for State {
                     "toggle:editor" => self.toggle_role(IdeRole::Editor),
                     "toggle:shell" | "toggle:term" => self.toggle_role(IdeRole::Shell),
                     "respawn:ai" => self.respawn_ai_pane(),
+                    _ => {}
+                }
+                false
+            }
+            "ws-ide-clipboard" => {
+                let cmd = pipe_message
+                    .payload
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                match cmd.as_str() {
+                    "paste:mouse" => self.handle_clipboard_paste(false),
+                    "paste:key" | "paste" => self.handle_clipboard_paste(true),
                     _ => {}
                 }
                 false
@@ -949,7 +1078,7 @@ mod tests {
     }
 
     #[test]
-    fn switches_alt_left_mousebind_between_group_toggle_and_editor_click() {
+    fn classifies_focus_input_mode_and_emits_expected_kdl() {
         let mut panes = vec![
             PaneInfo {
                 id: 0,
@@ -967,19 +1096,80 @@ mod tests {
                 terminal_command: Some("ide.cmd _internal pane-init editor".to_owned()),
                 ..Default::default()
             },
+            PaneInfo {
+                id: 2,
+                is_focused: false,
+                is_selectable: true,
+                title: "Shell".to_owned(),
+                terminal_command: Some("ide.cmd _internal pane-init term".to_owned()),
+                ..Default::default()
+            },
         ];
-        let strip_ai = classify_ide_roles(&panes, false, &[]);
-        assert!(!is_editor_pane_focused(&panes, &strip_ai, false));
-        let ai_kdl = mousebinds_kdl_for_editor_focus(false);
-        assert!(ai_kdl.contains("mouse_click_through false"));
-        assert!(ai_kdl.contains("bind \"Alt Left\" on=\"content\" { GroupToggle; }"));
 
+        // Local agy uses NativePasteAi (Alt+v unbound for native media paste, Middle pastes via ws-ide-clipboard).
+        let strip_ai = classify_ide_roles(&panes, false, &[]);
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_ai, false, false),
+            FocusInputMode::NativePasteAi
+        );
+        let native_kdl = focus_bindings_kdl(FocusInputMode::NativePasteAi);
+        assert!(native_kdl.contains("bind \"Alt Left\" on=\"content\" { GroupToggle; }"));
+        assert!(native_kdl.contains("unbind \"Alt v\""));
+        assert!(native_kdl.contains("ws-ide-clipboard"));
+
+        // Over SSH, agy downgrades to Standard.
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_ai, false, true),
+            FocusInputMode::Standard
+        );
+
+        // AI (shell) fallback uses Standard (not NativePasteAi and not AI CLI).
+        panes[0].title = "AI (shell)".to_owned();
+        let strip_ai_sh = classify_ide_roles(&panes, false, &[]);
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_ai_sh, false, false),
+            FocusInputMode::Standard
+        );
+        assert!(!is_ai_cli_pane(&panes[0], &strip_ai_sh));
+
+        // Claude uses Standard and counts as an AI CLI pane for --fallback-alt-v.
+        panes[0].title = "AI (claude)".to_owned();
+        let strip_claude = classify_ide_roles(&panes, false, &[]);
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_claude, false, false),
+            FocusInputMode::Standard
+        );
+        assert!(is_ai_cli_pane(&panes[0], &strip_claude));
+        let std_kdl = focus_bindings_kdl(FocusInputMode::Standard);
+        assert!(std_kdl.contains("bind \"Alt v\" { MessagePlugin { name \"ws-ide-clipboard\"; payload \"paste:key\"; }; }"));
+
+        // Editor uses Editor mode (Alt Left = Click, Middle = PassToApp, Alt+v unbound).
         panes[0].is_focused = false;
         panes[1].is_focused = true;
         let strip_ed = classify_ide_roles(&panes, false, &[]);
-        assert!(is_editor_pane_focused(&panes, &strip_ed, false));
-        assert!(!is_editor_pane_focused(&panes, &strip_ed, true));
-        assert!(mousebinds_kdl_for_editor_focus(true)
-            .contains("bind \"Alt Left\" on=\"content\" { Click; }"));
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_ed, false, false),
+            FocusInputMode::Editor
+        );
+        let ed_kdl = focus_bindings_kdl(FocusInputMode::Editor);
+        assert!(ed_kdl.contains("mouse_click_through false"));
+        assert!(ed_kdl.contains("bind \"Alt Left\" on=\"content\" { Click; }"));
+        assert!(ed_kdl.contains("bind \"Middle\" on=\"content\" { PassToApp; }"));
+        assert!(ed_kdl.contains("unbind \"Alt v\""));
+
+        // When floating pane is visible, tiled Editor is not considered focused.
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_ed, true, false),
+            FocusInputMode::Standard
+        );
+
+        // Shell uses Standard.
+        panes[1].is_focused = false;
+        panes[2].is_focused = true;
+        let strip_sh = classify_ide_roles(&panes, false, &[]);
+        assert_eq!(
+            classify_focus_input_mode(&panes, &strip_sh, false, false),
+            FocusInputMode::Standard
+        );
     }
 }

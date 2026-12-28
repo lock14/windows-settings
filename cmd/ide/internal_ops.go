@@ -380,6 +380,10 @@ func dispatchInternal(rem []string, repoRoot string) int {
 			sess = opArgs[1]
 		}
 		return workspace.SwapPane(opArgs[0], sess, os.Stderr)
+	case "copy":
+		return workspace.CopyClipboardFromReader(os.Stdin)
+	case "paste":
+		return workspace.PasteClipboardToPane(opArgs)
 	case "rpc-lua":
 		if len(opArgs) < 2 {
 			fmt.Fprintln(os.Stderr, "Error: 'ide _internal rpc-lua' requires <pipe> <lua-code> [args...].")

@@ -69,7 +69,7 @@ workspaces:
 | `Space jo`, `Space jv`, `Space jc`, or `Space jm` | Neovim Java (JDTLS) | Organize imports (`Space jo`), extract variable (`Space jv`), extract constant (`Space jc`), or extract method (`Space jm`) |
 | `gx`, `Alt+Click`, or `Ctrl+Click` | Universal and Neovim | Follow Markdown link, image target, `#heading` anchor, file path, `links.ps1` rule, or URL into Editor or browser |
 | `<X1Mouse>` or `<X2Mouse>` | Neovim | Step backward or forward in the Editor jumplist |
-| `Alt+c` or `Alt+v` | Universal | Copy selection to clipboard and clear highlight or paste from clipboard |
+| `Alt+c`, `Alt+v`, or `Middle-Click` | Universal | Copy selection to clipboard and clear highlight (`Alt+c` in Neovim, PowerShell, and Zellij scrollback), or paste from clipboard (`Alt+v` forwards natively to Neovim and local `agy`; `Middle-Click` pastes outside Editor) |
 | `Alt+Shift+Left/Down/Up/Right` | Zellij | Resize the active pane directionally |
 | `Ctrl+b \|` or `Ctrl+b -` | Zellij | Split the active pane right (`\|`) or down (`-`) |
 | `Alt+z` | Zellij | Toggle full-window zoom on the active pane |
@@ -101,7 +101,7 @@ Shortcuts configured for Windows Terminal and Btop4win:
 
 | Keybinding | App | Description |
 | :--- | :--- | :--- |
-| `Ctrl+V` | Windows Terminal | Paste clipboard contents into the active terminal pane |
+| `Ctrl+Shift+C` or `Ctrl+Shift+V` | Windows Terminal | Copy selection or paste clipboard while leaving `Ctrl+C` and `Ctrl+V` free for Neovim and AI CLIs |
 | `Alt+*` | Windows Terminal | Pass `Alt` chords directly to Zellij for single-stroke IDE navigation |
 | `h/j/k/l`, `g/G` | Btop4win | Navigate process lists and jump to top or bottom using Vim keys |
 
