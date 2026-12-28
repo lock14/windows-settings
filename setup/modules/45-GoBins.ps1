@@ -69,6 +69,9 @@ if (-not [System.IO.Directory]::Exists($buildDir)) {
     [void][System.IO.Directory]::CreateDirectory($buildDir)
 }
 
+Get-ChildItem -LiteralPath $buildDir -Filter 'ide.exe.old.*' -File -ErrorAction SilentlyContinue |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+
 $tmpBin = Join-Path $buildDir ".ide.$PID.tmp.exe"
 try {
     $psi = [System.Diagnostics.ProcessStartInfo]::new($goBin)
@@ -96,7 +99,17 @@ try {
         throw "go build failed (exit $($proc.ExitCode)): $detail"
     }
 
-    [System.IO.File]::Move($tmpBin, $outBin, $true)
+    try {
+        [System.IO.File]::Move($tmpBin, $outBin, $true)
+    } catch [System.UnauthorizedAccessException], [System.IO.IOException] {
+        if (-not [System.IO.File]::Exists($outBin)) {
+            throw
+        }
+        $staleBin = Join-Path $buildDir ('ide.exe.old.' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        [System.IO.File]::Move($outBin, $staleBin, $true)
+        [System.IO.File]::Move($tmpBin, $outBin, $true)
+        Remove-Item -LiteralPath $staleBin -Force -ErrorAction SilentlyContinue
+    }
     [System.IO.File]::WriteAllText($modeFile, "plain`n", [System.Text.UTF8Encoding]::new($false))
     Write-SetupSuccess "Built $outBin"
 } catch {

@@ -24,6 +24,9 @@ function Test-IdeBuildStale {
         $dir = Join-Path $Root $sub
         if (-not [System.IO.Directory]::Exists($dir)) { continue }
         foreach ($f in [System.IO.Directory]::EnumerateFiles($dir, '*.go', [System.IO.SearchOption]::AllDirectories)) {
+            if ($f.EndsWith('_test.go', [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
             if ([System.IO.File]::GetLastWriteTimeUtc($f).Ticks -gt $binTicks) {
                 return $true
             }
@@ -35,7 +38,13 @@ function Test-IdeBuildStale {
 if (Test-IdeBuildStale -Root $RepoRoot -BinaryPath $IdeExe) {
     $goBinsScript = Join-Path (Join-Path (Join-Path $RepoRoot 'setup') 'modules') '45-GoBins.ps1'
     if ([System.IO.File]::Exists($goBinsScript)) {
-        & $goBinsScript -RepoRoot $RepoRoot *> $null
+        try {
+            & $goBinsScript -RepoRoot $RepoRoot *> $null
+        } catch {
+            if (-not [System.IO.File]::Exists($IdeExe)) {
+                throw
+            }
+        }
     }
 }
 

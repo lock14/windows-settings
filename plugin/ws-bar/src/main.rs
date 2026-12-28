@@ -66,12 +66,12 @@ fn quote_pwsh_single(raw: &str) -> String {
 }
 
 fn build_open_link_pwsh_script(token: &str, cwd: &str, session: &str, pane_tok: &str) -> String {
+    let q_tok = quote_pwsh_single(token);
+    let q_cwd = quote_pwsh_single(cwd);
+    let q_sess = quote_pwsh_single(session);
+    let q_pane = quote_pwsh_single(pane_tok);
     format!(
-        "$s = (Get-Command ide.ps1 -CommandType ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1).Source; if (-not $s) {{ $s = Join-Path $HOME 'windows-settings\\bin\\ide.ps1' }}; if ([System.IO.File]::Exists($s)) {{ & $s _internal open-link -- {} {} {} {} }}",
-        quote_pwsh_single(token),
-        quote_pwsh_single(cwd),
-        quote_pwsh_single(session),
-        quote_pwsh_single(pane_tok),
+        "$s = (Get-Command ide.ps1 -CommandType ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1).Source; if (-not $s) {{ $s = Join-Path $HOME 'windows-settings\\bin\\ide.ps1' }}; $e = if ($s) {{ Join-Path (Split-Path -Parent (Split-Path -Parent $s)) '.build\\ide.exe' }} else {{ '' }}; if ($e -and [System.IO.File]::Exists($e)) {{ & $e _internal open-link -- {q_tok} {q_cwd} {q_sess} {q_pane} }} elseif ([System.IO.File]::Exists($s)) {{ & $s _internal open-link -- {q_tok} {q_cwd} {q_sess} {q_pane} }}"
     )
 }
 
@@ -938,6 +938,8 @@ mod tests {
             "windows-settings",
             "terminal_0",
         );
+        assert!(script.contains(".build\\ide.exe"));
+        assert!(script.contains("elseif ([System.IO.File]::Exists($s))"));
         assert!(script.contains("'[setup.ps1:15](setup.ps1#anchor)'"));
         assert!(script.contains(r"'D:\work\O''Reilly & Sons'"));
         assert!(script.contains("'windows-settings' 'terminal_0'"));
