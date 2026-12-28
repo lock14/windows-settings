@@ -12,7 +12,7 @@ pub const MD_LINK_PATTERN: &str =
 
 pub const PATH_PATTERN: &str = r#"(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|//[A-Za-z0-9_.-]+/|\.?[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.()-]+)+)(?::[Ll]?[0-9]+(?::[0-9]+)?(?:-[Ll]?[0-9]+)?|#[A-Za-z0-9_.:-]+)?"#;
 
-pub const FILE_PATTERN: &str = r#"(?:(?:\.[A-Za-z0-9_.-]+|\b[A-Za-z0-9_][A-Za-z0-9_.-]*)\.(?:md|markdown|rst|txt|ps1|psm1|psd1|cmd|bat|doskey|json|jsonc|kdl|toml|ya?ml|lua|rs|go|py|js|mjs|cjs|ts|tsx|jsx|c|cc|cpp|cxx|h|hh|hpp|cs|java|kt|kts|scala|swift|zig|rb|php|sh|bash|zsh|fish|vim|scm|theme|tmTheme|gitconfig|conf|cfg|ini|properties|proto|sql|graphql|gql|tf|tfvars|hcl|css|scss|html|xml|svg|diff|patch|lock|lean|ex|exs|erl|hs|ml|mli|bzl|bazel)|\.(?:gitattributes|gitignore|gitconfig|editorconfig)|\b(?:_vimrc|LICENSE|Makefile|Dockerfile|Containerfile|Justfile|BUILD))(?::[Ll]?[0-9]+(?::[0-9]+)?(?:-[Ll]?[0-9]+)?|#[A-Za-z0-9_.:-]+)?\b"#;
+pub const FILE_PATTERN: &str = r#"(?:(?:\.[A-Za-z0-9_.-]+|\b[A-Za-z0-9_][A-Za-z0-9_.-]*)\.(?:md|markdown|mdx|rst|txt|ps1|psm1|psd1|cmd|bat|doskey|json|jsonc|kdl|toml|ya?ml|lua|rs|go|mod|sum|py|js|mjs|cjs|ts|tsx|jsx|c|cc|cpp|cxx|h|hh|hpp|cs|java|kt|kts|scala|swift|zig|rb|php|sh|bash|zsh|fish|vim|scm|theme|tmTheme|gitconfig|conf|cfg|ini|env|log|csv|tsv|properties|proto|sql|graphql|gql|tf|tfvars|hcl|css|scss|html|xml|svg|diff|patch|lock|lean|ex|exs|erl|hs|ml|mli|bzl|bazel)|\.(?:gitattributes|gitignore|gitconfig|editorconfig)|\b(?:_vimrc|LICENSE|Makefile|Dockerfile|Containerfile|Justfile|BUILD))(?::[Ll]?[0-9]+(?::[0-9]+)?(?:-[Ll]?[0-9]+)?|#[A-Za-z0-9_.:-]+)?\b"#;
 
 fn make_highlight(kind: &str, pattern: &str, layer: HighlightLayer) -> RegexHighlight {
     let mut context = BTreeMap::new();
@@ -134,5 +134,7 @@ mod tests {
         assert!(specs.iter().all(|h| h.on_hover && h.underline && !h.bold));
         assert_eq!(specs[0].layer, HighlightLayer::Tool);
         assert_eq!(specs[2].layer, HighlightLayer::Hint);
+        assert!(FILE_PATTERN.contains("|mod|"));
+        assert!(FILE_PATTERN.contains("|env|"));
     }
 }

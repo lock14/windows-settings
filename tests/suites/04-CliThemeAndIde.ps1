@@ -620,3 +620,17 @@ function Resolve-IdeLink {
 } else {
     Add-TestSkip -Name 'Live Go Named Pipe MsgPack-RPC & open-link round-trip' -Tag 'nvim' -Reason 'nvim binary not found in PATH'
 }
+
+# Regression test: bin/ide.ps1 open-link URL dry-run works cleanly even while live IDE processes exist
+$prevDryLinkUrl = $env:WS_IDE_DRY_OPEN_URL
+try {
+    $env:WS_IDE_DRY_OPEN_URL = '1'
+    $directUrlOut = (& $ideScript _internal open-link -- 'https://example.com' $RootDir 'windows-settings' 'terminal_0' | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $directUrlOut -eq 'https://example.com') {
+        Add-TestPass 'bin/ide.ps1 _internal open-link succeeds cleanly with WS_IDE_DRY_OPEN_URL=1'
+    } else {
+        Add-TestFail 'bin/ide.ps1 _internal open-link dry-run' "exit=$LASTEXITCODE, out='$directUrlOut'"
+    }
+} finally {
+    $env:WS_IDE_DRY_OPEN_URL = $prevDryLinkUrl
+}

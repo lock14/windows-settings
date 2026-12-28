@@ -5,7 +5,10 @@ package fleet
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -212,11 +215,111 @@ func RenderSessionPreviewFrame(sess string) PreviewFrame {
 	return PreviewFrame{State: rawSt, Live: isLive, Text: strings.Join(lines, "\n")}
 }
 
+func watchParentProcess(ppid int) (<-chan struct{}, func()) {
+	if ppid <= 0 || ppid > math.MaxUint32 {
+		return nil, func() {}
+	}
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(ppid))
+	if err != nil {
+		if errors.Is(err, syscall.Errno(87)) {
+			closed := make(chan struct{})
+			close(closed)
+			return closed, func() {}
+		}
+		return nil, func() {}
+	}
+	dead := make(chan struct{})
+	stop := make(chan struct{})
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			res, _ := syscall.WaitForSingleObject(h, 25)
+			if res == 0 {
+				close(dead)
+				return
+			}
+		}
+	}()
+	cleanup := func() {
+		close(stop)
+		<-exited
+		_ = syscall.CloseHandle(h)
+	}
+	return dead, cleanup
+}
+
+func isParentDead(ch <-chan struct{}) bool {
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func runSessionPreviewLoop(
+	sess string,
+	follow bool,
+	maxFrames int,
+	interval time.Duration,
+	whileWorkingOnly bool,
+	parentDead <-chan struct{},
+	renderFn func(string) PreviewFrame,
+	out io.Writer,
+) int {
+	if !follow {
+		_, _ = fmt.Fprintln(out, renderFn(sess).Text)
+		return 0
+	}
+	lastText := ""
+	rendered := 0
+	for tick := 0; tick < 720; tick++ {
+		if isParentDead(parentDead) {
+			return 0
+		}
+		snap := renderFn(sess)
+		if isParentDead(parentDead) {
+			return 0
+		}
+		if snap.Text != lastText {
+			if rendered > 0 {
+				if _, err := io.WriteString(out, "\x1b[H\x1b[2J"); err != nil {
+					return 0
+				}
+			}
+			if _, err := fmt.Fprintln(out, snap.Text); err != nil {
+				return 0
+			}
+			lastText = snap.Text
+			rendered++
+		}
+		if (maxFrames > 0 && rendered >= maxFrames) || !snap.Live || (whileWorkingOnly && snap.State != "WORKING") {
+			return 0
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-parentDead:
+			timer.Stop()
+			return 0
+		case <-timer.C:
+		}
+	}
+	return 0
+}
+
 // RunSessionPreview prints one or streaming deduplicated session preview frames.
 func RunSessionPreview(sess string, follow bool, maxFrames int) int {
 	if !follow || ansi.ReduceMotion() {
-		fmt.Println(RenderSessionPreviewFrame(sess).Text)
-		return 0
+		return runSessionPreviewLoop(sess, false, maxFrames, 0, false, nil, RenderSessionPreviewFrame, os.Stdout)
 	}
 	interval := 250 * time.Millisecond
 	if raw := strings.TrimSpace(os.Getenv("IDE_PREVIEW_INTERVAL")); raw != "" {
@@ -231,22 +334,16 @@ func RunSessionPreview(sess string, follow bool, maxFrames int) int {
 		}
 	}
 	whileWorkingOnly := os.Getenv("IDE_PREVIEW_WHILE_WORKING") == "1"
-	lastText := ""
-	rendered := 0
-	for tick := 0; tick < 720; tick++ {
-		snap := RenderSessionPreviewFrame(sess)
-		if snap.Text != lastText {
-			if rendered > 0 {
-				_, _ = os.Stdout.WriteString("\x1b[H\x1b[2J")
-			}
-			_, _ = fmt.Fprintln(os.Stdout, snap.Text)
-			lastText = snap.Text
-			rendered++
-		}
-		if (maxFrames > 0 && rendered >= maxFrames) || !snap.Live || (whileWorkingOnly && snap.State != "WORKING") {
-			return 0
-		}
-		time.Sleep(interval)
-	}
-	return 0
+	parentDead, stopWatch := watchParentProcess(os.Getppid())
+	defer stopWatch()
+	return runSessionPreviewLoop(
+		sess,
+		true,
+		maxFrames,
+		interval,
+		whileWorkingOnly,
+		parentDead,
+		RenderSessionPreviewFrame,
+		os.Stdout,
+	)
 }
