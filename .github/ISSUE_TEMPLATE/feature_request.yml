@@ -42,7 +42,7 @@ body:
     id: considerations
     attributes:
       label: Cross-tool and performance considerations
-      description: Note any impact on shell startup latency, dry-run safety, `cmd.exe` parity, or the 17-theme color contract.
+      description: Note any impact on shell startup latency, dry-run safety, `cmd.exe` parity, or the 22-theme color contract.
       placeholder: |
         - Dual .ps1 and .cmd wrapper in bin/
         - Supports --dry-run

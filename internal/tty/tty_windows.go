@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -345,7 +344,7 @@ func (rc *RawConsole) ReadKeyEvent() KeyEvent {
 				return KeyEvent{Kind: "char", Rune: ' ', Alt: alt, Shift: shift}
 			}
 		case vkEscape:
-			if rc.peekHasInput(uint32((25 * time.Millisecond) / time.Millisecond)) {
+			if rc.peekHasInput(25) {
 				if seqEv, handled := rc.consumeVTEscape(); handled {
 					return seqEv
 				}

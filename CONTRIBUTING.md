@@ -30,7 +30,8 @@ declarative configs, themes, and automated tests:
 
 ```text
 windows-settings/
-├── SECURITY.md                        # Vulnerability reporting policy
+├── SECURITY.md                        # Vulnerability reporting policy and provisioner security boundaries
+├── CODE_OF_CONDUCT.md                 # Contributor Covenant v2.1 community standards
 ├── LICENSE                            # Apache License 2.0
 ├── .github/                           # SHA-pinned CI, Security (Gitleaks, govulncheck, CodeQL), Dependabot, templates
 ├── configuration.dsc.yaml             # WinGet DSC v3 declarative machine configuration
@@ -105,7 +106,8 @@ Before opening a pull request:
 4. Write imperative commit subjects targeting 50 characters (hard cap 72) with 72-column wrapped bodies, and submit PR
    descriptions via `gh pr edit --body-file <path>` to avoid PowerShell backtick escaping.
 
-## Security and license
+## Code of conduct, security, and license
 
-Report suspected vulnerabilities privately by following [SECURITY.md](SECURITY.md). This repository is licensed under
-the [Apache License 2.0](LICENSE).
+Participation in this repository is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report suspected
+vulnerabilities privately by following [SECURITY.md](SECURITY.md). This repository is licensed under the
+[Apache License 2.0](LICENSE).

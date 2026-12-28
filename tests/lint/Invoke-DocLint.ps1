@@ -245,6 +245,7 @@ foreach ($rel in @(
     'CONTRIBUTING.md',
     'AGENTS.md',
     'SECURITY.md',
+    'CODE_OF_CONDUCT.md',
     '.github\PULL_REQUEST_TEMPLATE.md',
     '.agents\rules\monospace-tui.md',
     '.agents\skills\mono-tui-design\SKILL.md',

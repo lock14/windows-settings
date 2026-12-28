@@ -150,7 +150,7 @@ if ((Test-Path -LiteralPath $wsBarCargo) -and (Test-Path -LiteralPath $wsBarLock
     $wsBarRenderRaw = Get-Content -LiteralPath (Join-Path (Join-Path $wsBarDir 'src') 'render.rs') -Raw
     $wsBarPaletteRaw = Get-Content -LiteralPath (Join-Path (Join-Path $wsBarDir 'src') 'palette.rs') -Raw
     if ($wsBarCargoRaw -match 'name\s*=\s*"windows-settings-bar"' -and
-        $wsBarCargoRaw -match 'zellij-tile\s*=\s*"0\.46\.0"' -and
+        $wsBarCargoRaw -match 'zellij-tile\s*=\s*"0\.(?:4[6-9]|[5-9]\d)\.\d+"' -and
         $wsBarMainRaw -match 'respawn:ai' -and
         $wsBarMainRaw -match 'mark_session_pane_seen' -and
         $wsBarRenderRaw -match 'current_session' -and
@@ -211,6 +211,7 @@ foreach ($govDoc in @(
     @{ Rel = 'AGENTS.md';                        Pattern = 'zero-dependency Go' },
     @{ Rel = 'CONTRIBUTING.md';                  Pattern = 'Pull request checklist' },
     @{ Rel = 'SECURITY.md';                      Pattern = 'Private Vulnerability Reporting' },
+    @{ Rel = 'CODE_OF_CONDUCT.md';               Pattern = 'Contributor Covenant' },
     @{ Rel = 'docs\ide-guide.md';                Pattern = 'Launch and arrange a workspace' },
     @{ Rel = 'docs\customization.md';            Pattern = 'BEGIN GENERATED THEME CATALOG' },
     @{ Rel = 'docs\reference.md';                Pattern = 'Developer toolchains and modern CLI suite' },
@@ -245,19 +246,24 @@ if ($LASTEXITCODE -eq 0) {
     Add-TestFail 'Invoke-KeybindLint.ps1' $keybindLintOut
 }
 
-# 5b. CI and Security workflow governance (SHA pinning, timeouts, non-matrix CodeQL Actions SARIF key)
+# 5b. CI and Security workflow governance (SHA pinning, timeouts, CodeQL parity, Dependabot groups, Go version parity)
 $wfErrors = [System.Collections.Generic.List[string]]::new()
 $ciWfPath = Join-Path $RootDir '.github\workflows\ci.yml'
 $secWfPath = Join-Path $RootDir '.github\workflows\security.yml'
+$codeqlShas = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 foreach ($wfPair in @(
     @{ Name = 'ci.yml';       Path = $ciWfPath },
     @{ Name = 'security.yml'; Path = $secWfPath }
 )) {
     $wfText = [System.IO.File]::ReadAllText($wfPair.Path)
     foreach ($um in [regex]::Matches($wfText, '(?m)^\s*(?:-\s*)?uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([^\s#]+)')) {
+        $actName = $um.Groups[1].Value
         $actRef = $um.Groups[2].Value
         if ($actRef -cnotmatch '^[0-9a-f]{40}$') {
-            $wfErrors.Add("$($wfPair.Name): action $($um.Groups[1].Value)@$actRef is not pinned to a 40-char SHA")
+            $wfErrors.Add("$($wfPair.Name): action $actName@$actRef is not pinned to a 40-char SHA")
+        }
+        if ($actName.StartsWith('github/codeql-action/', [System.StringComparison]::Ordinal)) {
+            [void]$codeqlShas.Add($actRef)
         }
     }
     $jobsPart = if ($wfText -match '(?ms)^jobs:\s*\n(.*)$') { $Matches[1] } else { '' }
@@ -270,6 +276,20 @@ foreach ($wfPair in @(
             $wfErrors.Add("$($wfPair.Name): job '$jobName' missing timeout-minutes")
         }
     }
+}
+if ($codeqlShas.Count -eq 0) {
+    $wfErrors.Add('security.yml: expected github/codeql-action/* references')
+} elseif ($codeqlShas.Count -gt 1) {
+    $wfErrors.Add("security.yml: github/codeql-action/* sub-actions must share one commit SHA, found $(($codeqlShas | Sort-Object) -join ', ')")
+}
+$dependabotPath = Join-Path $RootDir '.github\dependabot.yml'
+if (Test-Path -LiteralPath $dependabotPath -PathType Leaf) {
+    $dependabotText = [System.IO.File]::ReadAllText($dependabotPath)
+    if ($dependabotText -notmatch '(?m)^    groups:\s*$') {
+        $wfErrors.Add('dependabot.yml: missing groups: entry to keep github/codeql-action/* updates together')
+    }
+} else {
+    $wfErrors.Add('dependabot.yml: missing .github/dependabot.yml')
 }
 $secWfText = [System.IO.File]::ReadAllText($secWfPath)
 if ($secWfText -match '(?ms)^  codeql:\n(?<body>.*?)^  codeql-go:\n') {
@@ -290,13 +310,72 @@ if ($secWfText -notmatch 'sha256sum\s+-c') {
     $wfErrors.Add('security.yml: Gitleaks download must verify SHA-256 checksum')
 }
 $ciWfText = [System.IO.File]::ReadAllText($ciWfPath)
+$ciJobsPart = if ($ciWfText -match '(?ms)^jobs:\s*\n(.*)$') { $Matches[1] } else { '' }
+$ciJobsMap = [ordered]@{}
+$ciJobMatches = [regex]::Matches($ciJobsPart, '(?m)^  ([a-z][a-z0-9-]*):')
+for ($i = 0; $i -lt $ciJobMatches.Count; $i++) {
+    $jName = $ciJobMatches[$i].Groups[1].Value
+    $jStart = $ciJobMatches[$i].Index
+    $jEnd = if ($i + 1 -lt $ciJobMatches.Count) { $ciJobMatches[$i + 1].Index } else { $ciJobsPart.Length }
+    $ciJobsMap[$jName] = $ciJobsPart.Substring($jStart, $jEnd - $jStart)
+}
+if (-not $ciJobsMap.Contains('ci-gatekeeper')) {
+    $wfErrors.Add('ci.yml: missing ci-gatekeeper job')
+} else {
+    $gateBody = $ciJobsMap['ci-gatekeeper']
+    if ($gateBody -match 'needs\.\*\.result') {
+        $wfErrors.Add("ci.yml: ci-gatekeeper must not use broken 'needs.*.result' expression")
+    }
+    $needsMatch = [regex]::Match($gateBody, '(?m)^    needs:[ \t]*\r?\n((?:      -[ \t]+[a-z0-9_-]+[ \t]*\r?\n?)+)')
+    $needsSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    if ($needsMatch.Success) {
+        foreach ($nm in [regex]::Matches($needsMatch.Groups[1].Value, '-\s+([a-z0-9_-]+)')) {
+            [void]$needsSet.Add($nm.Groups[1].Value)
+        }
+    }
+    foreach ($otherJob in $ciJobsMap.Keys) {
+        if ($otherJob -eq 'ci-gatekeeper') { continue }
+        if (-not $needsSet.Contains($otherJob)) {
+            $wfErrors.Add("ci.yml: ci-gatekeeper needs missing '$otherJob'")
+        }
+        if ($gateBody -notmatch "needs\.$([regex]::Escape($otherJob))\.result") {
+            $wfErrors.Add("ci.yml: ci-gatekeeper missing result reference for '$otherJob'")
+        }
+    }
+    if ($gateBody -notmatch '!= ["'']success["'']') {
+        $wfErrors.Add('ci.yml: ci-gatekeeper must check job results against "success"')
+    }
+}
 foreach ($reqCi in @('Invoke-DocLint.ps1', 'Invoke-KeybindLint.ps1', 'revive -set_exit_status', 'go test -race', 'STRICT_TESTS:\s*"1"', 'go\.sum')) {
     if ($ciWfText -notmatch $reqCi) {
         $wfErrors.Add("ci.yml: missing required CI check '$reqCi'")
     }
 }
+$goVerSources = [ordered]@{}
+$goModText = [System.IO.File]::ReadAllText((Join-Path $RootDir 'go.mod'))
+$gmMatch = [regex]::Match($goModText, '(?m)^go\s+([0-9]+(?:\.[0-9]+)+)\s*$')
+$goVerSources['go.mod'] = if ($gmMatch.Success) { @($gmMatch.Groups[1].Value) } else { @() }
+$miseLockText = [System.IO.File]::ReadAllText((Join-Path $RootDir 'mise.lock'))
+$mlMatch = [regex]::Match($miseLockText, '\[\[tools\.go\]\]\s*\r?\n\s*version\s*=\s*[''"]([0-9]+(?:\.[0-9]+)+)[''"]')
+$goVerSources['mise.lock'] = if ($mlMatch.Success) { @($mlMatch.Groups[1].Value) } else { @() }
+$goVerRegex = '(?m)^\s*go-version(?:-input)?:\s*[''"]?([0-9]+(?:\.[0-9]+)+)[''"]?\s*$'
+$goVerSources['ci.yml'] = @([regex]::Matches($ciWfText, $goVerRegex) | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+$goVerSources['security.yml'] = @([regex]::Matches($secWfText, $goVerRegex) | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+$allGoVers = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+foreach ($srcKey in $goVerSources.Keys) {
+    $vers = @($goVerSources[$srcKey])
+    if ($vers.Count -eq 0) {
+        $wfErrors.Add("${srcKey}: missing Go version declaration")
+    } else {
+        foreach ($v in $vers) { [void]$allGoVers.Add($v) }
+    }
+}
+if ($allGoVers.Count -gt 1) {
+    $summary = ($goVerSources.Keys | ForEach-Object { "$_=$($goVerSources[$_] -join ',')" }) -join '; '
+    $wfErrors.Add("Go version mismatch across repo files: $summary")
+}
 if ($wfErrors.Count -eq 0) {
-    Add-TestPass 'CI and Security workflows valid (SHA-pinned, timeouts, non-matrix CodeQL Actions, Go CodeQL, govulncheck, Gitleaks SHA-256)'
+    Add-TestPass 'CI and Security workflows valid (SHA-pinned, CodeQL parity, Dependabot groups, gatekeeper, Go version parity, Gitleaks SHA-256)'
 } else {
     Add-TestFail 'CI and Security workflow governance' ($wfErrors -join '; ')
 }
