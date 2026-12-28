@@ -129,11 +129,10 @@ Each guide below focuses on one stage of working with `windows-settings`:
 ## Contributing, architecture, and license
 
 Maintainers and contributors can find the repository layout, verification commands, and extension recipes in
-[CONTRIBUTING.md](CONTRIBUTING.md). Private vulnerability reporting lives in [SECURITY.md](SECURITY.md), and the
-project is licensed under the [Apache License 2.0](LICENSE). Deep design specifications live in
-[docs/ide-architecture.md](docs/ide-architecture.md),
-[docs/color-architecture.md](docs/color-architecture.md), and
-[docs/writing-style.md](docs/writing-style.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Community standards and private vulnerability reporting live in
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md), and the project is licensed under the
+[Apache License 2.0](LICENSE). Deep design specifications live in [docs/ide-architecture.md](docs/ide-architecture.md),
+[docs/color-architecture.md](docs/color-architecture.md), and [docs/writing-style.md](docs/writing-style.md).
 
 This is a personal project. The views, code, and opinions expressed here are my own and do not represent those of my
 current or past employers.

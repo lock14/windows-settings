@@ -113,8 +113,7 @@ func dialNamedPipe(pipePath string, deadline time.Time) (syscall.Handle, error) 
 		if ms > 250 {
 			ms = 250
 		}
-		waitMs := uint32(ms)
-		ok, _, _ := procWaitNamedPipeW.Call(uintptr(unsafe.Pointer(ptr)), uintptr(waitMs))
+		ok, _, _ := procWaitNamedPipeW.Call(uintptr(unsafe.Pointer(ptr)), uintptr(ms))
 		if ok == 0 {
 			time.Sleep(10 * time.Millisecond)
 		}

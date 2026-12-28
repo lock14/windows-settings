@@ -25,7 +25,18 @@ function Write-FileAtomicUtf8NoBom([string]$DestinationPath, [string]$Content) {
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     try {
         [System.IO.File]::WriteAllText($tmpPath, $Content, $utf8NoBom)
-        [System.IO.File]::Move($tmpPath, $DestinationPath, $true)
+        $maxAttempts = 6
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+                [System.IO.File]::Move($tmpPath, $DestinationPath, $true)
+                break
+            } catch [System.UnauthorizedAccessException], [System.IO.IOException] {
+                if ($attempt -eq $maxAttempts) {
+                    throw
+                }
+                Start-Sleep -Milliseconds (50 * $attempt)
+            }
+        }
     } catch {
         if ([System.IO.File]::Exists($tmpPath)) {
             Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
