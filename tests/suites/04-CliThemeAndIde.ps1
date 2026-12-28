@@ -593,14 +593,16 @@ function Resolve-IdeLink {
             # 3. Custom links.ps1 shorthand -> external URL routing
             $hookUrlOut = (& $ideScript _internal open-link -- 'b/42' $RootDir $pipeSess '0' | Out-String).Trim()
 
+            $nvimMsgs = (& $ideExePath _internal rpc-lua $pipeFull 'return vim.fn.execute("messages")' | Out-String).Trim()
             $docAnchorLine = if ($docOutStr -match ':([0-9]+)$') { [int]$Matches[1] } else { 0 }
 
             if ($docOutStr -match 'ide-architecture\.md:[0-9]+$' -and $docAnchorLine -gt 10 -and
                 $mdOutStr -match 'setup\.ps1:15$' -and
-                $hookUrlOut -eq 'https://issues.example.test/42') {
-                Add-TestPass 'ide _internal open-link routes doc.md#anchor, [label:line](path), and links.ps1 URLs cleanly'
+                $hookUrlOut -eq 'https://issues.example.test/42' -and
+                $nvimMsgs -notmatch 'bad argument|vim\.schedule callback') {
+                Add-TestPass 'ide _internal open-link routes doc.md#anchor, [label:line](path), and links.ps1 URLs cleanly with zero Lua callback errors'
             } else {
-                Add-TestFail 'ide _internal open-link' "doc='$docOutStr', md='$mdOutStr', hookUrl='$hookUrlOut'"
+                Add-TestFail 'ide _internal open-link' "doc='$docOutStr', md='$mdOutStr', hookUrl='$hookUrlOut', msgs='$nvimMsgs'"
             }
         } else {
             Add-TestFail 'Named Pipe test server' "Pipe $pipeFull did not appear within 4s"
