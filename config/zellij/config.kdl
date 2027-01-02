@@ -237,6 +237,8 @@ terminal {
     open_links true
     open_links_with_shift true
     shift_drag_selects true
+    copy_keys "Ctrl Shift c"
+    paste_keys "Ctrl Shift v" "Shift Insert"
     reuse_session_windows true
     startup_mode "remember"
     initial_columns 150
@@ -273,6 +275,9 @@ terminal {
 //   Layer 4: Ctrl+b g enters Locked pass-through mode (Ctrl+g unlocks)
 keybinds clear-defaults=true {
     normal {
+        // BEGIN WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS
+        bind "Alt v" { MessagePlugin { name "ws-ide-clipboard"; payload "paste:key"; }; }
+        // END WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS
     }
 
     locked {
@@ -402,6 +407,10 @@ keybinds clear-defaults=true {
         bind "]" { ScrollToNextPrompt; }
         bind "m" { SelectCommandAtScrollPosition; }
         bind "c" { CopyLastCommandOutput; SwitchToMode "Normal"; }
+        bind "Alt c" { Copy; SwitchToMode "Normal"; }
+        // BEGIN WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS
+        bind "Alt v" { SwitchToMode "Normal"; MessagePlugin { name "ws-ide-clipboard"; payload "paste:key"; }; }
+        // END WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS
     }
 
     search {
@@ -418,6 +427,10 @@ keybinds clear-defaults=true {
         bind "c" { SearchToggleOption "CaseSensitivity"; }
         bind "w" { SearchToggleOption "Wrap"; }
         bind "o" { SearchToggleOption "WholeWord"; }
+        bind "Alt c" { Copy; SwitchToMode "Normal"; }
+        // BEGIN WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS
+        bind "Alt v" { SwitchToMode "Normal"; MessagePlugin { name "ws-ide-clipboard"; payload "paste:key"; }; }
+        // END WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS
     }
 
     entersearch {
@@ -552,5 +565,8 @@ mousebinds {
         bind "Alt Left" on="content" { GroupToggle; }
         bind "Ctrl Left" on="content" { Click; }
         bind "Alt Right" on="content" { PassToApp; }
+        // BEGIN WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS
+        bind "Middle" on="content" { MessagePlugin { name "ws-ide-clipboard"; payload "paste:mouse"; }; }
+        // END WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS
     }
 }

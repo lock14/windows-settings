@@ -72,11 +72,80 @@ try {
     $cfgFallback = [System.IO.File]::ReadAllText($mockZellijConfig)
     Deploy-ZellijConfig -SourcePath $srcZellijConfig -DestinationPath $mockZellijConfig -UseWasmBar $true *>$null
     $cfgWasm = [System.IO.File]::ReadAllText($mockZellijConfig)
+    $fbNormalEmpty = ($cfgFallback -match '(?s)normal\s*\{\s*// BEGIN WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS\s*// END WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS\s*\}')
     if (-not $cfgFallback.Contains("`r`n") -and $cfgFallback -match 'location="zellij:bars"' -and
-        -not $cfgWasm.Contains("`r`n") -and $cfgWasm -match 'location="file:windows-settings-bar"' -and $cfgWasm -match 'name\s+"ws-ide-role"') {
-        Add-TestPass 'Deploy-ZellijConfig switches cleanly between zellij:bars fallback and file:windows-settings-bar WASM bar'
+        $fbNormalEmpty -and $cfgFallback -match 'app_first=true' -and $cfgFallback -match '"paste"' -and
+        -not $cfgWasm.Contains("`r`n") -and $cfgWasm -match 'location="file:windows-settings-bar"' -and
+        $cfgWasm -match 'name\s+"ws-ide-role"' -and $cfgWasm -match 'name\s+"ws-ide-clipboard"' -and
+        $cfgWasm -match 'bind "Middle" on="content" \{ MessagePlugin') {
+        Add-TestPass 'Deploy-ZellijConfig switches cleanly between zellij:bars fallback and file:windows-settings-bar WASM bar (incl. clipboard binds)'
     } else {
-        Add-TestFail 'Deploy-ZellijConfig bar switching' 'Fallback or WASM bar rewrite failed'
+        Add-TestFail 'Deploy-ZellijConfig bar switching' "Fallback or WASM bar/clipboard rewrite failed (fbNormalEmpty=$fbNormalEmpty)"
+    }
+
+    $zjBin = Get-Command zellij -ErrorAction SilentlyContinue
+    if ($zjBin) {
+        $fbDir = Join-Path $sandboxDir 'zj-fb'
+        $wmDir = Join-Path $sandboxDir 'zj-wm'
+        New-Item -ItemType Directory -Force -Path (Join-Path $fbDir 'layouts'), (Join-Path $wmDir 'layouts') | Out-Null
+        $layout3Src = Join-Path $RootDir 'config\zellij\layouts\ide-3pane.kdl'
+        Copy-Item -LiteralPath $layout3Src -Destination (Join-Path $fbDir 'layouts\ide-3pane.kdl') -Force
+        Copy-Item -LiteralPath $layout3Src -Destination (Join-Path $wmDir 'layouts\ide-3pane.kdl') -Force
+        Deploy-ZellijConfig -SourcePath $srcZellijConfig -DestinationPath (Join-Path $fbDir 'config.kdl') -UseWasmBar $false *>$null
+        Deploy-ZellijConfig -SourcePath $srcZellijConfig -DestinationPath (Join-Path $wmDir 'config.kdl') -UseWasmBar $true *>$null
+        $fbChk = (& $zjBin.Source --config-dir $fbDir setup --check 2>&1) -join "`n"
+        $fbRc = $LASTEXITCODE
+        $wmChk = (& $zjBin.Source --config-dir $wmDir setup --check 2>&1) -join "`n"
+        $wmRc = $LASTEXITCODE
+        if ($fbRc -eq 0 -and $wmRc -eq 0 -and $fbChk -match 'Well defined' -and $wmChk -match 'Well defined') {
+            Add-TestPass 'zellij setup --check validates both fallback and WASM rendered config.kdl'
+        } else {
+            Add-TestFail 'zellij setup --check (rendered configs)' "fbRc=$fbRc wmRc=$wmRc fb=$fbChk wm=$wmChk"
+        }
+    }
+
+    # 3b. Sync-WindowsTerminalClipboardSettings idempotency, DryRun, and Ctrl+C/V stripping
+    $termModuleScript = Join-Path $RootDir 'setup\modules\70-Terminal.ps1'
+    . $termModuleScript -RepoRoot $RootDir -FunctionsOnly
+    $mockWtSettings = Join-Path $sandboxDir 'wt-settings.json'
+    $initialWtJson = @'
+{
+    "copyFormatting": "all",
+    "copyOnSelect": false,
+    "keybindings": [
+        { "id": "Terminal.CopyToClipboard", "keys": "ctrl+c" },
+        { "id": "Terminal.PasteFromClipboard", "keys": "ctrl+v" },
+        { "id": "Terminal.DuplicatePaneAuto", "keys": "alt+shift+d" }
+    ],
+    "actions": [
+        { "command": { "action": "copy", "singleLine": false }, "keys": "ctrl+c" },
+        { "command": "paste", "keys": "ctrl+v" },
+        { "command": { "action": "splitPane", "split": "auto" }, "id": "User.splitPane.1234" }
+    ],
+    "profiles": { "defaults": { "colorScheme": "Solarized Dark" }, "list": [] }
+}
+'@
+    [System.IO.File]::WriteAllText($mockWtSettings, $initialWtJson.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+    Sync-WindowsTerminalClipboardSettings -SettingsPath $mockWtSettings -DryRun *>$null
+    $wtAfterDry = [System.IO.File]::ReadAllText($mockWtSettings)
+    Sync-WindowsTerminalClipboardSettings -SettingsPath $mockWtSettings *>$null
+    $wtAfterLive = [System.IO.File]::ReadAllText($mockWtSettings)
+    $wtBaks1 = @(Get-ChildItem -LiteralPath $sandboxDir -Filter 'wt-settings.json.bak_*')
+    Sync-WindowsTerminalClipboardSettings -SettingsPath $mockWtSettings *>$null
+    $wtBaks2 = @(Get-ChildItem -LiteralPath $sandboxDir -Filter 'wt-settings.json.bak_*')
+    $wtObj = $wtAfterLive | ConvertFrom-Json
+    if ($wtAfterDry -eq $initialWtJson.Replace("`r`n", "`n") -and
+        $wtObj.copyOnSelect -eq $true -and
+        $wtObj.copyFormatting -eq 'none' -and
+        @($wtObj.keybindings).Count -eq 1 -and
+        $wtObj.keybindings[0].keys -eq 'alt+shift+d' -and
+        @($wtObj.actions).Count -eq 1 -and
+        $wtObj.actions[0].id -eq 'User.splitPane.1234' -and
+        $wtAfterLive -notmatch '\\u002[bB]' -and
+        $wtBaks1.Count -eq 1 -and $wtBaks2.Count -eq 1) {
+        Add-TestPass 'Sync-WindowsTerminalClipboardSettings honors DryRun, sets copyOnSelect/copyFormatting, strips ctrl+c/ctrl+v, and stays idempotent'
+    } else {
+        Add-TestFail 'Sync-WindowsTerminalClipboardSettings' "baks=($($wtBaks1.Count),$($wtBaks2.Count)) cos=$($wtObj.copyOnSelect) kb=$(@($wtObj.keybindings).Count) act=$(@($wtObj.actions).Count)"
     }
 
     # 4. 75-AiHooks.ps1 3-Agent Reconciliation, alt+g Keybindings, Multi-line TOML, Idempotency & Clean Removal

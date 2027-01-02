@@ -90,7 +90,10 @@ direct AI context shortcuts over Windows Named Pipe MsgPack-RPC:
     editor.
   - Inside the editor, `Ctrl+Click`, `Alt+Click`, `gx`, and Markdown `gd` or `Enter` follow links, images, and heading
     anchors. Jump back or forward in one step with `<X1Mouse>`, `<X2Mouse>`, `Ctrl+O`, or `Ctrl+I`.
-  - Highlighting text with the mouse copies automatically. Press `Alt+c` to copy and clear, and press `Alt+v` to paste.
+  - Highlighting text with the mouse copies automatically across Zellij and Windows Terminal (`copyOnSelect`). Press
+    `Alt+c` to copy in Neovim, PowerShell, or Zellij scrollback, press `Alt+v` or middle-click to paste anywhere
+    (preserving native media paste in `agy`, `claude`, and `codex`), and use `Ctrl+Shift+C` or `Ctrl+Shift+V` in
+    Windows Terminal.
 
 ## Keyboard ergonomics at a glance
 

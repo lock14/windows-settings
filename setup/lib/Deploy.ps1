@@ -530,6 +530,30 @@ function Deploy-ZellijConfig([string]$SourcePath, [string]$DestinationPath, [boo
         $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS BAR MENU ROLES.*?// END WINDOWS-SETTINGS BAR MENU ROLES', $wasmMenuRoles)
         $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS TAB MENU ROLES.*?// END WINDOWS-SETTINGS TAB MENU ROLES', $wasmTabRoles)
         $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS ROLE BINDS.*?// END WINDOWS-SETTINGS ROLE BINDS', $wasmRoleBinds)
+        $wasmClipNormal = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS'
+            '        bind "Alt v" { MessagePlugin { name "ws-ide-clipboard"; payload "paste:key"; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS'
+        ) -join "`n"
+        $wasmClipScroll = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS'
+            '        bind "Alt v" { SwitchToMode "Normal"; MessagePlugin { name "ws-ide-clipboard"; payload "paste:key"; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS'
+        ) -join "`n"
+        $wasmClipSearch = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS'
+            '        bind "Alt v" { SwitchToMode "Normal"; MessagePlugin { name "ws-ide-clipboard"; payload "paste:key"; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS'
+        ) -join "`n"
+        $wasmClipMouse = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS'
+            '        bind "Middle" on="content" { MessagePlugin { name "ws-ide-clipboard"; payload "paste:mouse"; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS'
+        ) -join "`n"
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS', $wasmClipNormal)
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS', $wasmClipScroll)
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS', $wasmClipSearch)
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS', $wasmClipMouse)
     } else {
         $fallbackMenuRoles = @(
             '        // BEGIN WINDOWS-SETTINGS BAR MENU ROLES'
@@ -570,6 +594,29 @@ function Deploy-ZellijConfig([string]$SourcePath, [string]$DestinationPath, [boo
         $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS BAR MENU ROLES.*?// END WINDOWS-SETTINGS BAR MENU ROLES', $fallbackMenuRoles)
         $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS TAB MENU ROLES.*?// END WINDOWS-SETTINGS TAB MENU ROLES', $fallbackTabRoles)
         $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS ROLE BINDS.*?// END WINDOWS-SETTINGS ROLE BINDS', $fallbackRoleBinds)
+        $fallbackClipNormal = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS'
+            '        // END WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS'
+        ) -join "`n"
+        $fallbackClipScroll = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS'
+            '        bind "Alt v" { SwitchToMode "Normal"; Run "cmd.exe" "/d" "/c" "ide.cmd" "_internal" "paste" { background true; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS'
+        ) -join "`n"
+        $fallbackClipSearch = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS'
+            '        bind "Alt v" { SwitchToMode "Normal"; Run "cmd.exe" "/d" "/c" "ide.cmd" "_internal" "paste" { background true; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS'
+        ) -join "`n"
+        $fallbackClipMouse = @(
+            '        // BEGIN WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS'
+            '        bind "Middle" on="content" app_first=true { Run "cmd.exe" "/d" "/c" "ide.cmd" "_internal" "paste" { background true; }; }'
+            '        // END WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS'
+        ) -join "`n"
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD NORMAL BINDS', $fallbackClipNormal)
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD SCROLL BINDS', $fallbackClipScroll)
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD SEARCH BINDS', $fallbackClipSearch)
+        $srcLf = [regex]::Replace($srcLf, '(?s)[ \t]*// BEGIN WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS.*?// END WINDOWS-SETTINGS CLIPBOARD MOUSE BINDS', $fallbackClipMouse)
     }
 
     if (-not $srcLf.EndsWith("`n")) { $srcLf += "`n" }

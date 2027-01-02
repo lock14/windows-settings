@@ -43,10 +43,11 @@ try {
     $hasSolarized = ($termJson.profiles.defaults.colorScheme -eq 'Solarized Dark')
     $hasFont = ($termJson.profiles.defaults.font.face -eq 'MesloLGS Nerd Font Mono' -or $termJson.profiles.defaults.font.face -eq 'MesloLGS NF')
     $schemeCount = @($termJson.schemes).Count
-    if ($hasSolarized -and $hasFont -and $schemeCount -eq 22) {
-        Add-TestPass "JSON valid: config/terminal/settings.json ($schemeCount schemes, Solarized Dark + $($termJson.profiles.defaults.font.face))"
+    $hasCopyOnSelect = ($termJson.copyOnSelect -eq $true)
+    if ($hasSolarized -and $hasFont -and $schemeCount -eq 22 -and $hasCopyOnSelect) {
+        Add-TestPass "JSON valid: config/terminal/settings.json ($schemeCount schemes, copyOnSelect=true, Solarized Dark + $($termJson.profiles.defaults.font.face))"
     } else {
-        Add-TestFail 'config/terminal/settings.json validation' "Expected Solarized Dark, MesloLGS font, and 22 schemes (got $schemeCount)"
+        Add-TestFail 'config/terminal/settings.json validation' "Expected Solarized Dark, MesloLGS font, copyOnSelect=true ($hasCopyOnSelect), and 22 schemes (got $schemeCount)"
     }
 } catch {
     Add-TestFail 'JSON parse error: config/terminal/settings.json' $_.Exception.Message
@@ -59,7 +60,9 @@ try {
     $fragSolarized = ($fragJson.profiles.defaults.colorScheme -eq 'Solarized Dark')
     $fragFont = ($fragJson.profiles.defaults.font.face -eq 'MesloLGS Nerd Font Mono' -or $fragJson.profiles.defaults.font.face -eq 'MesloLGS NF')
     $fragSchemes = @($fragJson.schemes).Count
-    $passesAltToZellij = ($fragRaw -notmatch '"alt\+h"' -and $fragRaw -notmatch '"alt\+z"' -and $fragRaw -match 'ctrl\+v')
+    $passesAltToZellij = ($fragRaw -notmatch '"alt\+h"' -and $fragRaw -notmatch '"alt\+z"' -and
+        $fragRaw -notmatch '"ctrl\+c"' -and $fragRaw -notmatch '"ctrl\+v"' -and
+        $fragRaw -match '"ctrl\+shift\+c"' -and $fragRaw -match '"ctrl\+shift\+v"')
     if ($fragSolarized -and $fragFont -and $fragSchemes -eq 22 -and $passesAltToZellij) {
         Add-TestPass "JSON valid: config/terminal/windows-settings.json ($fragSchemes schemes + Alt+* pass-through to Zellij)"
     } else {
@@ -97,6 +100,10 @@ if ((Test-Path -LiteralPath $zellijCfgPath) -and (Test-Path -LiteralPath $zellij
         $zellijCfgRaw -match 'toggle-modal" "new"' -and
         $zellijCfgRaw -match 'toggle-modal" "dir"' -and
         $zellijCfgRaw -match 'bind "Alt u"' -and
+        $zellijCfgRaw -match 'bind "Alt c"' -and
+        $zellijCfgRaw -match 'bind "Alt v"' -and
+        $zellijCfgRaw -match 'ws-ide-clipboard' -and
+        $zellijCfgRaw -match 'bind "Middle"' -and
         $zellijCfgRaw -match 'bind "Alt w"' -and
         $zellijCfgRaw -match 'bind "Alt W" "Alt Shift w"' -and
         $zellijCfgRaw -match 'bind "Alt M" "Alt Shift m"' -and
